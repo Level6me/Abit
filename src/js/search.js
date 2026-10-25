@@ -216,7 +216,7 @@
                             📦 ${sizeFormatted} · 👤 ${window.t('做种: ')}<span style="color:var(--success); font-weight:700;">${item.nbSeeders}</span> · ${window.t('吸血: ')}${item.nbLeechers} · ${window.t('来源: ')}${escapeHtml(item.siteUrl || '插件')}
                         </div>
                     </div>
-                    <button class="btn" style="padding:8px 16px; font-size:12px; flex-shrink:0;" onclick="addMagnetFromSearch('${escapeHtml(item.fileUrl)}')">${window.t('下载')}</button>
+                    <button class="btn" style="padding:8px 16px; font-size:12px; flex-shrink:0;" onclick="addMagnetFromSearch(${escapeHtml(JSON.stringify(item.fileUrl))})">${window.t('下载')}</button>
                 </div>
             </div>`;
         });

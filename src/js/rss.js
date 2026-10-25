@@ -65,7 +65,7 @@
                         <div style="font-weight:600; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;" title="${escapeHtml(art.title)}">${escapeHtml(art.title)}</div>
                         <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${window.t('发布时间: ')}${art.date ? formatTimestamp(art.date) : '--'}</div>
                     </div>
-                    <button class="btn" style="padding:6px 12px; font-size:11px;" onclick="addMagnetFromSearch('${escapeHtml(art.torrentURL || art.link)}')">${window.t('下载')}</button>
+                    <button class="btn" style="padding:6px 12px; font-size:11px;" onclick="addMagnetFromSearch(${escapeHtml(JSON.stringify(art.torrentURL || art.link))})">${window.t('下载')}</button>
                 </div>`;
             });
             $('#rss-articles-list').html(html);
