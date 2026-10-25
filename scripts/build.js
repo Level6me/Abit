@@ -255,14 +255,14 @@ function build() {
     const publicLoginPath = path.join(PUBLIC_DIR, 'login.html');
     fs.writeFileSync(publicIndexPath, publicHtml);
 
-    const publicLoginHtml = publicHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
+    const publicLoginHtml = publicHtml.replace('id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
     fs.writeFileSync(publicLoginPath, publicLoginHtml);
 
     // Sync Standalone Output to Root index.html & login.html and dist/login.html
     const rootIndexPath = path.join(ROOT_DIR, 'index.html');
     const rootLoginPath = path.join(ROOT_DIR, 'login.html');
     const distLoginPath = path.join(DIST_DIR, 'login.html');
-    const standaloneLoginHtml = standaloneHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
+    const standaloneLoginHtml = standaloneHtml.replace('id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
     fs.writeFileSync(rootIndexPath, standaloneHtml);
     fs.writeFileSync(rootLoginPath, standaloneLoginHtml);
     fs.writeFileSync(distLoginPath, standaloneLoginHtml);
