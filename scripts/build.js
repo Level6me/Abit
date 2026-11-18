@@ -257,7 +257,7 @@ function build() {
     const publicLoginPath = path.join(PUBLIC_DIR, 'login.html');
     fs.writeFileSync(publicIndexPath, publicHtml);
 
-    const publicLoginHtml = publicHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
+    const publicLoginHtml = publicHtml.replace('id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
     fs.writeFileSync(publicLoginPath, publicLoginHtml);
 
     // Sync Standalone Output to dist/login.html and root login.html (preserve root index.html symlink if present)
