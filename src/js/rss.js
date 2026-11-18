@@ -33,6 +33,7 @@
         Object.keys(feeds).forEach(key => {
             const feed = feeds[key];
             const articles = feed.articles || [];
+            const safeKey = escapeHtml(key);
             html += `
             <div class="card" style="margin-bottom:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -41,9 +42,9 @@
                         <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${window.t('URL: ')}${escapeHtml(feed.url || key)} · ${window.t('文章数: ')}${articles.length}</div>
                     </div>
                     <div style="display:flex; gap:6px;">
-                        <button class="btn secondary" style="padding:6px 12px; font-size:12px;" onclick="viewRssArticles('${escapeHtml(key)}')">${window.t('浏览文章')}</button>
-                        <button class="btn secondary" style="padding:6px 12px; font-size:12px;" onclick="refreshRssFeed('${escapeHtml(key)}')">${window.t('刷新')}</button>
-                        <button class="icon-btn danger" style="width:30px; height:30px;" title="${window.t('删除订阅源')}" onclick="deleteRssFeed('${escapeHtml(key)}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                        <button class="btn secondary rss-feed-view" data-feed-key="${safeKey}" style="padding:6px 12px; font-size:12px;">${window.t('浏览文章')}</button>
+                        <button class="btn secondary rss-feed-refresh" data-feed-key="${safeKey}" style="padding:6px 12px; font-size:12px;">${window.t('刷新')}</button>
+                        <button class="icon-btn danger rss-feed-delete" data-feed-key="${safeKey}" style="width:30px; height:30px;" title="${window.t('删除订阅源')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                     </div>
                 </div>
             </div>`;
@@ -65,7 +66,7 @@
                         <div style="font-weight:600; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;" title="${escapeHtml(art.title)}">${escapeHtml(art.title)}</div>
                         <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${window.t('发布时间: ')}${art.date ? formatTimestamp(art.date) : '--'}</div>
                     </div>
-                    <button class="btn" style="padding:6px 12px; font-size:11px;" onclick="addMagnetFromSearch('${escapeHtml(art.torrentURL || art.link)}')">${window.t('下载')}</button>
+                    <button class="btn rss-article-download" data-file-url="${escapeHtml(art.torrentURL || art.link)}" style="padding:6px 12px; font-size:11px;">${window.t('下载')}</button>
                 </div>`;
             });
             $('#rss-articles-list').html(html);
@@ -128,7 +129,7 @@
                             ${window.t('包含: ')}<code>${escapeHtml(r.mustContain || window.t('所有'))}</code> · ${window.t('排除: ')}<code>${escapeHtml(r.mustNotContain || window.t('无'))}</code> · ${window.t('· 分类: ')}${r.assignedCategory ? `🏷 ${escapeHtml(r.assignedCategory)}` : window.t('无')}
                         </div>
                     </div>
-                    <button class="icon-btn danger" onclick="deleteRssRule('${escapeHtml(name)}')" title="${window.t('删除规则')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                    <button class="icon-btn danger rss-rule-delete" data-rule-name="${escapeHtml(name)}" title="${window.t('删除规则')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                 </div>
             </div>`;
         });
@@ -185,13 +186,52 @@
             return;
         }
 
-        let html = '<div class="card"><div style="display:flex; flex-wrap:wrap; gap:8px;">';
+        let html = '<div class="card"><div style="display:flex; flex-direction:column; gap:8px;">';
         Object.keys(allCategories).forEach(cat => {
-            html += `<span class="badge category" style="font-size:12px; padding:6px 12px;">🏷️ ${escapeHtml(cat)}</span>`;
+            const info = allCategories[cat] || {};
+            const safeCat = escapeHtml(cat);
+            html += `
+            <div class="list-row">
+                <div style="flex:1; overflow:hidden;">
+                    <div style="font-weight:700; font-size:13px;">🏷️ ${safeCat}</div>
+                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${escapeHtml(info.savePath || window.t('默认路径'))}</div>
+                </div>
+                <button class="icon-btn danger cat-delete-btn" data-cat-name="${safeCat}" title="${window.t('删除分类')}">
+                    <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+            </div>`;
         });
         html += '</div></div>';
         container.html(html);
     }
+
+    function deleteCategory(name) {
+        if (!name || !confirm(`${window.t('确定要删除分类 ')}[${name}]${window.t(' 吗？')}`)) return;
+        $.post('/api/v2/torrents/removeCategories', { categories: name }, function() {
+            showToast(window.t('已删除分类'));
+            if (currentCategory === name) currentCategory = 'all';
+            pollSlowData();
+        });
+    }
+
+    $(function() {
+        $('#rss-feed-list-container')
+            .on('click', '.rss-feed-view', function() { viewRssArticles(this.getAttribute('data-feed-key')); })
+            .on('click', '.rss-feed-refresh', function() { refreshRssFeed(this.getAttribute('data-feed-key')); })
+            .on('click', '.rss-feed-delete', function() { deleteRssFeed(this.getAttribute('data-feed-key')); });
+
+        $('#rss-articles-list').on('click', '.rss-article-download', function() {
+            addMagnetFromSearch(this.getAttribute('data-file-url'));
+        });
+
+        $('#rss-rules-container').on('click', '.rss-rule-delete', function() {
+            deleteRssRule(this.getAttribute('data-rule-name'));
+        });
+
+        $('#categories-container').on('click', '.cat-delete-btn', function() {
+            deleteCategory(this.getAttribute('data-cat-name'));
+        });
+    });
 
     function submitCreateCategory() {
         const name = $('#new-cat-name').val().trim();

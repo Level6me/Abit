@@ -41,7 +41,8 @@ self.addEventListener('activate', event => {
     );
 });
 
-// Fetch: Pass dynamic qBittorrent API requests directly to network; use Stale-While-Revalidate for static assets
+// Fetch: Pass dynamic qBittorrent API requests directly to network;
+// use Network-First for HTML navigations (avoids double-refresh on updates) and Stale-While-Revalidate for other static assets.
 self.addEventListener('fetch', event => {
     const request = event.request;
     const url = new URL(request.url);
@@ -51,7 +52,30 @@ self.addEventListener('fetch', event => {
         return;
     }
 
-    // 2. Static Assets: Stale-While-Revalidate (Instant response from cache + background refresh)
+    const isHtmlNav = request.mode === 'navigate' || (request.headers.get('accept') || '').includes('text/html');
+
+    // 2. HTML Navigation: Network-First with cache fallback
+    if (isHtmlNav) {
+        event.respondWith(
+            fetch(request)
+                .then(networkResponse => {
+                    if (networkResponse && networkResponse.status === 200 && networkResponse.type === 'basic') {
+                        const responseToCache = networkResponse.clone();
+                        caches.open(CACHE_NAME).then(cache => cache.put(request, responseToCache));
+                    }
+                    return networkResponse;
+                })
+                .catch(async () => {
+                    const cached = await caches.match(request);
+                    if (cached) return cached;
+                    const fallback = (await caches.match('./index.html')) || (await caches.match('./'));
+                    return fallback || new Response('Offline', { status: 503, statusText: 'Offline' });
+                })
+        );
+        return;
+    }
+
+    // 3. Other Static Assets: Stale-While-Revalidate (always resolves to a valid Response)
     event.respondWith(
         caches.match(request).then(cachedResponse => {
             const fetchPromise = fetch(request)
@@ -65,12 +89,9 @@ self.addEventListener('fetch', event => {
                     return networkResponse;
                 })
                 .catch(() => {
-                    if (!cachedResponse && request.headers.get('accept')?.includes('text/html')) {
-                        return caches.match('./index.html') || caches.match('./');
-                    }
+                    return cachedResponse || new Response('', { status: 503, statusText: 'Offline' });
                 });
 
-            // Return cached response instantly (0ms) if available, otherwise wait for network
             return cachedResponse || fetchPromise;
         })
     );

@@ -55,47 +55,29 @@ function build() {
     const buildTimeStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     console.log(`🏷️ Build Version: ${versionStr} (${buildTimeStr})\n`);
 
-    // Update src/js/constants.js with version and build time
-    const constantsPath = path.join(SRC_DIR, 'js', 'constants.js');
-    if (fs.existsSync(constantsPath)) {
-        let constantsContent = fs.readFileSync(constantsPath, 'utf8');
-        if (constantsContent.includes('const APP_VERSION')) {
-            constantsContent = constantsContent
+    function injectConstantsMeta(content) {
+        if (content.includes('const APP_VERSION')) {
+            return content
                 .replace(/const APP_VERSION = ['"][^'"]*['"];/, `const APP_VERSION = '${versionStr}';`)
                 .replace(/const APP_BUILD_TIME = ['"][^'"]*['"];/, `const APP_BUILD_TIME = '${buildTimeStr}';`);
-        } else {
-            constantsContent = `// Application Metadata (Automatically updated during build)\nconst APP_VERSION = '${versionStr}';\nconst APP_BUILD_TIME = '${buildTimeStr}';\nconst APP_REPO_URL = 'https://github.com/Level6me/Abit';\n\n` + constantsContent;
         }
-        fs.writeFileSync(constantsPath, constantsContent);
-    }
-
-    // Update package.json version
-    const pkgPath = path.join(ROOT_DIR, 'package.json');
-    if (fs.existsSync(pkgPath)) {
-        try {
-            const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
-            pkg.version = `${now.getFullYear()}.${pad(now.getMonth() + 1)}.${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
-            fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + '\n');
-        } catch (e) {
-            console.warn('⚠️ Warning: Failed to update package.json version', e.message);
-        }
-    }
-
-    // Update sw.js with cache busting version
-    const srcSwPath = path.join(SRC_DIR, 'sw.js');
-    if (fs.existsSync(srcSwPath)) {
-        let swContent = fs.readFileSync(srcSwPath, 'utf8');
-        swContent = swContent.replace(/const CACHE_NAME = ['"][^'"]*['"];/, `const CACHE_NAME = 'abit-pwa-${versionStr}';`);
-        fs.writeFileSync(srcSwPath, swContent);
-        fs.writeFileSync(path.join(ROOT_DIR, 'sw.js'), swContent);
-        fs.writeFileSync(path.join(DIST_DIR, 'sw.js'), swContent);
-        fs.writeFileSync(path.join(PUBLIC_DIR, 'sw.js'), swContent);
+        return `// Application Metadata (Automatically updated during build)\nconst APP_VERSION = '${versionStr}';\nconst APP_BUILD_TIME = '${buildTimeStr}';\nconst APP_REPO_URL = 'https://github.com/Level6me/Abit';\n\n` + content;
     }
 
     // Ensure output directories exist
     [DIST_DIR, path.join(DIST_DIR, 'css'), path.join(DIST_DIR, 'js'), PUBLIC_DIR].forEach(dir => {
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     });
+
+    // Render sw.js with cache busting version into output targets only (keep src/ clean)
+    const srcSwPath = path.join(SRC_DIR, 'sw.js');
+    if (fs.existsSync(srcSwPath)) {
+        let swContent = fs.readFileSync(srcSwPath, 'utf8');
+        swContent = swContent.replace(/const CACHE_NAME = ['"][^'"]*['"];/, `const CACHE_NAME = 'abit-pwa-${versionStr}';`);
+        fs.writeFileSync(path.join(ROOT_DIR, 'sw.js'), swContent);
+        fs.writeFileSync(path.join(DIST_DIR, 'sw.js'), swContent);
+        fs.writeFileSync(path.join(PUBLIC_DIR, 'sw.js'), swContent);
+    }
 
     // 1. Bundle CSS Modules
     console.log('📦 [1/4] Bundling modular CSS files...');
@@ -119,7 +101,10 @@ function build() {
     for (const file of JS_ORDER) {
         const filePath = path.join(SRC_DIR, 'js', file);
         if (fs.existsSync(filePath)) {
-            const content = fs.readFileSync(filePath, 'utf8').trim();
+            let content = fs.readFileSync(filePath, 'utf8').trim();
+            if (file === 'constants.js') {
+                content = injectConstantsMeta(content);
+            }
             combinedJs += `// --- [Module: ${file}] ---\n${content}\n\n`;
         } else {
             console.warn(`⚠️ Warning: Missing JS module: ${file}`);
@@ -180,25 +165,35 @@ function build() {
         });
     }
 
-    // Sync root/public/dist favicons and app icons
-    const iconFiles = [
+    // Sync public/ and dist/ web-root favicons and app icons from src/assets/ (keep repository root clean)
+    const directAssetIcons = [
         'favicon.ico', 'favicon-16x16.png', 'favicon-32x32.png',
+        'icon-192.png', 'icon-512.png', 'icon.png', 'icon.svg', 'icon-symbol.svg'
+    ];
+    directAssetIcons.forEach(file => {
+        const srcFile = path.join(srcAssetsDir, file);
+        if (fs.existsSync(srcFile)) {
+            fs.copyFileSync(srcFile, path.join(PUBLIC_DIR, file));
+            fs.copyFileSync(srcFile, path.join(DIST_DIR, file));
+        }
+    });
+
+    const appleTouchIconSrc = path.join(srcAssetsDir, 'apple-touch-icon.png');
+    const appleTouchTargets = [
         'apple-touch-icon.png', 'apple-touch-icon-precomposed.png',
         'apple-touch-icon-180x180.png', 'apple-touch-icon-180x180-precomposed.png',
         'apple-touch-icon-152x152.png', 'apple-touch-icon-152x152-precomposed.png',
         'apple-touch-icon-120x120.png', 'apple-touch-icon-120x120-precomposed.png',
         'apple-touch-icon-114x114.png', 'apple-touch-icon-114x114-precomposed.png',
         'apple-touch-icon-76x76.png', 'apple-touch-icon-76x76-precomposed.png',
-        'apple-touch-icon-57x57.png', 'apple-touch-icon-57x57-precomposed.png',
-        'icon-192.png', 'icon-512.png', 'icon.png', 'icon.svg', 'icon-symbol.svg', 'icon.webp'
+        'apple-touch-icon-57x57.png', 'apple-touch-icon-57x57-precomposed.png'
     ];
-    iconFiles.forEach(file => {
-        const srcFile = path.join(PUBLIC_DIR, file);
-        if (fs.existsSync(srcFile)) {
-            fs.copyFileSync(srcFile, path.join(DIST_DIR, file));
-            fs.copyFileSync(srcFile, path.join(ROOT_DIR, file));
-        }
-    });
+    if (fs.existsSync(appleTouchIconSrc)) {
+        appleTouchTargets.forEach(file => {
+            fs.copyFileSync(appleTouchIconSrc, path.join(PUBLIC_DIR, file));
+            fs.copyFileSync(appleTouchIconSrc, path.join(DIST_DIR, file));
+        });
+    }
 
     // Copy manifest.json & sw.js if present
     const srcManifest = path.join(SRC_DIR, 'manifest.json');
@@ -210,9 +205,11 @@ function build() {
 
     const srcSw = path.join(SRC_DIR, 'sw.js');
     if (fs.existsSync(srcSw)) {
-        fs.copyFileSync(srcSw, path.join(PUBLIC_DIR, 'sw.js'));
-        fs.copyFileSync(srcSw, path.join(DIST_DIR, 'sw.js'));
-        fs.copyFileSync(srcSw, path.join(ROOT_DIR, 'sw.js'));
+        let swContent = fs.readFileSync(srcSw, 'utf8');
+        swContent = swContent.replace(/const CACHE_NAME = ['"][^'"]*['"];/, `const CACHE_NAME = 'abit-pwa-${versionStr}';`);
+        fs.writeFileSync(path.join(PUBLIC_DIR, 'sw.js'), swContent);
+        fs.writeFileSync(path.join(DIST_DIR, 'sw.js'), swContent);
+        fs.writeFileSync(path.join(ROOT_DIR, 'sw.js'), swContent);
     }
 
     // Copy all individual CSS modules to public/css/
@@ -230,7 +227,12 @@ function build() {
     const srcJsDir = path.join(SRC_DIR, 'js');
     fs.readdirSync(srcJsDir).forEach(file => {
         if (file.endsWith('.js')) {
-            fs.copyFileSync(path.join(srcJsDir, file), path.join(publicJsDir, file));
+            if (file === 'constants.js') {
+                const raw = fs.readFileSync(path.join(srcJsDir, file), 'utf8');
+                fs.writeFileSync(path.join(publicJsDir, file), injectConstantsMeta(raw));
+            } else {
+                fs.copyFileSync(path.join(srcJsDir, file), path.join(publicJsDir, file));
+            }
             publicJsCount++;
         }
     });
@@ -258,12 +260,15 @@ function build() {
     const publicLoginHtml = publicHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
     fs.writeFileSync(publicLoginPath, publicLoginHtml);
 
-    // Sync Standalone Output to Root index.html & login.html and dist/login.html
+    // Sync Standalone Output to dist/login.html and root login.html (preserve root index.html symlink if present)
     const rootIndexPath = path.join(ROOT_DIR, 'index.html');
     const rootLoginPath = path.join(ROOT_DIR, 'login.html');
     const distLoginPath = path.join(DIST_DIR, 'login.html');
     const standaloneLoginHtml = standaloneHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
-    fs.writeFileSync(rootIndexPath, standaloneHtml);
+    const isRootIndexSymlink = fs.existsSync(rootIndexPath) && fs.lstatSync(rootIndexPath).isSymbolicLink();
+    if (!isRootIndexSymlink) {
+        fs.writeFileSync(rootIndexPath, standaloneHtml);
+    }
     fs.writeFileSync(rootLoginPath, standaloneLoginHtml);
     fs.writeFileSync(distLoginPath, standaloneLoginHtml);
 

@@ -19,7 +19,8 @@ set -eo pipefail
 # ---------- Runtime configuration ----------
 ABIT_REPO="https://github.com/Level6me/Abit.git"
 INSTALL_DIR_DEFAULT="$HOME/Abit"
-DOCKER_MODE=0
+DOCKER_MODE="${DOCKER_MODE:-0}"
+ABIT_EXT_PORT="${ABIT_EXT_PORT:-}"
 
 SUDO_CMD=""
 if [ "$(id -u)" -ne 0 ]; then
@@ -238,7 +239,7 @@ Session\DefaultSavePath=$HOME/Downloads
 Session\Port=6881
 
 [Preferences]
-WebUI\Port=8080
+WebUI\Port=${ABIT_EXT_PORT:-8080}
 WebUI\Username=admin
 EOF
     fi
@@ -286,12 +287,14 @@ configure_alternative_webui() {
     if command -v python3 >/dev/null 2>&1; then
         ABIT_CONF_PATH="$CONFIG_PATH" \
         ABIT_ROOT_FOLDER="$WEBUI_TARGET_PATH" \
+        ABIT_EXT_PORT="$ABIT_EXT_PORT" \
         python3 - <<'PYEOF'
 import os
 import re
 
 conf_path = os.environ["ABIT_CONF_PATH"]
 root_folder = os.environ["ABIT_ROOT_FOLDER"]
+ext_port = os.environ.get("ABIT_EXT_PORT", "").strip()
 
 with open(conf_path, 'r', encoding='utf-8', errors='ignore') as f:
     conf = f.read()
@@ -315,6 +318,8 @@ conf = set_pref(conf, 'WebUI\\LocalHostAuth', 'false')
 conf = set_pref(conf, 'WebUI\\AuthSubnetWhitelistEnabled', 'true')
 conf = set_pref(conf, 'WebUI\\AuthSubnetWhitelist', '0.0.0.0/0, ::/0')
 conf = set_pref(conf, 'WebUI\\Username', 'admin')
+if ext_port.isdigit():
+    conf = set_pref(conf, 'WebUI\\Port', ext_port)
 
 # If no password hash is set yet, default to admin:adminadmin
 if 'WebUI\\Password_PBKDF2' not in conf:

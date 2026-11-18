@@ -85,6 +85,36 @@ const mockTorrents = [
 
 function handleMockApi(req, res, pathname) {
     res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('X-Abit-Resolver', '1');
+
+    if (pathname === '/api/v2/sync/maindata') {
+        const parsed = url.parse(req.url, true);
+        const rid = parseInt((parsed.query && parsed.query.rid) || '0', 10) || 0;
+        const dlSpeed = Math.floor(20000000 + Math.random() * 8000000);
+        const upSpeed = Math.floor(4000000 + Math.random() * 2000000);
+        const torrentsMap = {};
+        mockTorrents.forEach(t => { torrentsMap[t.hash] = t; });
+        return res.end(JSON.stringify({
+            rid: rid + 1,
+            full_update: rid === 0,
+            server_state: {
+                connection_status: "connected",
+                dht_nodes: 428,
+                dl_info_data: 85942819200,
+                dl_info_speed: dlSpeed,
+                up_info_data: 34182910400,
+                up_info_speed: upSpeed,
+                free_space_on_disk: 1482910485760,
+                use_alt_speed_limits: false
+            },
+            torrents: torrentsMap,
+            categories: {
+                "ISO / Linux": { name: "ISO / Linux", savePath: "/downloads/linux/" },
+                "AI Models": { name: "AI Models", savePath: "/downloads/ai/" },
+                "Media": { name: "Media", savePath: "/downloads/media/" }
+            }
+        }));
+    }
 
     if (pathname === '/api/v2/transfer/info') {
         const dlSpeed = Math.floor(20000000 + Math.random() * 8000000);
@@ -297,6 +327,7 @@ const server = http.createServer((req, res) => {
         return handleResolveRequest(req, res);
     }
     if (pathname.startsWith('/api/v2/')) {
+        res.setHeader('X-Abit-Resolver', '1');
         if (qbtTarget) {
             return proxyRequest(req, res, qbtTarget);
         } else {
@@ -313,6 +344,18 @@ const server = http.createServer((req, res) => {
     if (!filePath.startsWith(ROOT_DIR)) {
         res.writeHead(403);
         return res.end('403 Forbidden');
+    }
+
+    // In modular src/ dev mode, fall back root icon requests to src/assets/
+    if (!isDistMode && !fs.existsSync(filePath)) {
+        const base = path.basename(pathname);
+        if (/^apple-touch-icon.*\.png$/i.test(base)) {
+            const candidate = path.join(BASE_DIR, 'assets', 'apple-touch-icon.png');
+            if (fs.existsSync(candidate)) filePath = candidate;
+        } else if (/^(favicon.*|icon.*\.(png|svg|ico))$/i.test(base)) {
+            const candidate = path.join(BASE_DIR, 'assets', base);
+            if (fs.existsSync(candidate)) filePath = candidate;
+        }
     }
 
     fs.stat(filePath, (err, stats) => {

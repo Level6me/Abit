@@ -589,12 +589,15 @@ body.mini-mode {
     padding: 0 !important;
     height: 100vh !important;
 }
-body.mini-mode header,
-body.mini-mode .dock-bar,
-body.mini-mode .tab-content,
+body.mini-mode .container,
+body.mini-mode .header,
+body.mini-mode .dock,
+body.mini-mode .page,
 body.mini-mode .drag-overlay,
 body.mini-mode #mini-pip-floating-hud,
-body.mini-mode .modal,
+body.mini-mode #clipboard-smart-banner,
+body.mini-mode .toast-container,
+body.mini-mode .modal-overlay,
 body.mini-mode .bottom-spacer {
     display: none !important;
 }

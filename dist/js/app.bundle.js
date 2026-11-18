@@ -74,6 +74,9 @@
         '已完成': 'Completed',
         '点击查看已暂停任务': 'View paused',
         '已暂停': 'Paused',
+        '点击查看活动中任务': 'View active',
+        '点击查看出错任务': 'View error tasks',
+        '异常 / 出错': 'Error / Failed',
 
         // Torrents page
         '实时过滤名称 / Hash...': 'Filter by name / hash...',
@@ -654,6 +657,50 @@
         '发送系统通知受限': 'Failed to send notification',
         '↓ 下载': '↓ DL',
         '↑ 上传': '↑ UP',
+        '管理任务分类': 'Manage categories',
+        '取消全部选择': 'Clear selection',
+        '🏷️ 分类管理 (Categories)': '🏷️ Categories',
+        '删除分类': 'Delete category',
+        '确定要删除分类 ': 'Delete category ',
+        '已删除分类': 'Category deleted',
+        '🧹 清除本地旧缓存并强制同步最新代码': '🧹 Clear cache & sync latest version',
+        '清除本地旧缓存并强制重新同步最新代码': 'Clear local cache and force re-sync latest code',
+        '正在强制清除旧缓存并同步最新版本...': 'Clearing old cache and syncing latest version...',
+        '渲染引擎与平台': 'Engine & Platform',
+        '🛠️ 维护与故障排查': '🛠️ Maintenance & Troubleshooting',
+        '若界面出现显示异常、缓存冲突或资源加载迟滞，可执行一键重置与强制刷新：': 'If you experience display issues, cache conflicts or slow loading, reset cache and reload:',
+        '🧹 清除缓存并重载': '🧹 Clear cache & reload',
+        '🔄 重新检测连接': '🔄 Reconnect',
+        '已刷新状态并重新连接': 'Status refreshed and reconnected',
+        '操作失败，请检查网络连接': 'Operation failed, check network connection',
+        '批量操作失败，请检查网络连接或重新登录': 'Batch operation failed, check network or re-login',
+        '分类更新失败，请检查网络连接': 'Failed to update category, check network',
+        '批量校验请求失败，请检查连接': 'Batch recheck failed, check connection',
+        '重新校验请求失败，请检查连接': 'Recheck failed, check connection',
+        '已发起重新校验，请稍后在任务列表查看进度': 'Recheck started, check task progress shortly',
+        ' 个任务发起强制重新校验，请稍后查看进度': ' torrents queued for recheck',
+        '❌ 重新下载失败，共 ': '❌ Redownload failed for ',
+        ' 个任务未能完成，请检查网络连接': ' torrents, check network',
+        '⚠️ ': '⚠️ ',
+        ' 个任务无法导出，已降级执行重新校验（未删除本地文件）': ' torrents could not be exported; fell back to recheck (local files kept)',
+        ' 个任务！': ' torrents!',
+        '(另有 ': '(',
+        ' 个降级为校验)': ' fell back to recheck)',
+        ' 个失败)': ' failed)',
+        '批量追加 Tracker 失败': 'Failed to add trackers globally',
+        'Tracker 追加失败': 'Failed to add tracker',
+        '连接错误': 'Connection error',
+        '更新中': 'Updating',
+        '未联系': 'Not contacted',
+        '已禁用': 'Disabled',
+        '⚠️ 该资源为下载页链接，可能无法自动添加。请打开源链接或复制磁力链接手动添加。': '⚠️ This result links to a download page. Please open the source link or paste a magnet link manually.',
+        '⚡ 速率': '⚡ Speed',
+        '📁 存储': '📁 Storage',
+        '🌐 网络': '🌐 Network',
+        '🎯 做种': '🎯 Seeding',
+        '🛡️ 安全': '🛡️ Security',
+        '📜 日志': '📜 Logs',
+        '🌍 Tracker': '🌍 Tracker',
     };
 
     let currentLang = 'zh';
@@ -732,8 +779,8 @@
  */
 
 // Application Metadata (Automatically updated during build)
-const APP_VERSION = 'v2026.09.06-1757';
-const APP_BUILD_TIME = '2026-09-06 17:57:02';
+const APP_VERSION = 'v2026.11.18-0800';
+const APP_BUILD_TIME = '2026-11-18 08:00:15';
 const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
 // Popular Preset Search Plugins Repository (100% Verified Working URLs)
@@ -792,10 +839,15 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
     // Polling System
     let netHistory = Array(20).fill(null).map(() => ({ down: 0, up: 0 }));
+    let torrentsMap = Object.create(null);
     let qbtVersion = '--';
     let webapiVersion = '--';
+    let qbtUseV5Actions = false;
+    let hasDevResolver = false;
     let fastPollTimer = null;
     let slowPollTimer = null;
+    let isFastPolling = false;
+    let lastTorrentsRenderSig = '';
     let rawLogs = [];
     let syncMainDataRid = 0;
     let lastFreeSpaceOnDisk = null;
@@ -812,8 +864,26 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         if (bytes === 0) return '0 B';
         const k = 1024;
         const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    function compareSemver(a, b) {
+        const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+        const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+        const len = Math.max(pa.length, pb.length);
+        for (let i = 0; i < len; i++) {
+            const va = pa[i] || 0;
+            const vb = pb[i] || 0;
+            if (va > vb) return 1;
+            if (va < vb) return -1;
+        }
+        return 0;
+    }
+
+    function safeHttpUrl(url) {
+        const str = String(url || '').trim();
+        return /^https?:\/\//i.test(str) ? str : '#';
     }
 
     function formatEta(seconds) {
@@ -840,8 +910,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         });
     }
 
+    let toastSeq = 0;
     function showToast(message, isSuccess = true) {
-        const id = 'toast_' + Date.now();
+        const id = 'toast_' + Date.now() + '_' + (++toastSeq);
         const icon = isSuccess ? '✅' : '⚠️';
         const html = `
             <div class="toast-pill" id="${id}">
@@ -859,13 +930,14 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     function getTorrentStatus(t) {
         const state = (t.state || '').toLowerCase();
         const progress = t.progress || 0;
-        const isCompleted = (progress >= 0.999999 || t.amount_left === 0 || state.includes('up') || state.includes('completed'));
+        const size = t.size || 0;
+        const isPaused = state.includes('paused') || state.includes('stopped');
+        const isQueued = state.includes('queued');
+        const isChecking = state.includes('checking');
+        const isError = state.includes('error') || state.includes('missing');
+        const isCompleted = (progress >= 0.999999 || (size > 0 && t.amount_left === 0) || state.includes('up') || state.includes('completed'));
         const isSeeding = ['uploading', 'stalledup', 'forcedup', 'checkingup'].includes(state);
-        const isDownloading = ['downloading', 'stalleddl', 'forceddl', 'metadl', 'allocating'].includes(state) || (!isCompleted && !state.includes('paused') && !state.includes('queued') && !state.includes('error'));
-        const isPaused = state.includes('paused') || state === 'pauseddl' || state === 'pausedup';
-        const isQueued = state.includes('queued') || state === 'queueddl' || state === 'queuedup';
-        const isChecking = state.includes('checking') || state === 'checkingdl' || state === 'checkingup' || state === 'checkingresumedata';
-        const isError = state.includes('error') || state.includes('missing') || state === 'missingfiles';
+        const isDownloading = ['downloading', 'stalleddl', 'forceddl', 'metadl', 'allocating'].includes(state) || (!isCompleted && !isPaused && !isQueued && !isChecking && !isError);
         const isActive = (t.dlspeed > 0 || t.upspeed > 0);
 
         let stateClass = 'paused';
@@ -892,7 +964,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         } else if (state === 'queueddl') {
             stateClass = 'queued';
             stateName = window.t('排队下载');
-        } else if (state === 'pauseddl') {
+        } else if (state === 'pauseddl' || state === 'stoppeddl') {
             stateClass = 'paused';
             stateName = window.t('下载暂停');
         } else if (state === 'uploading' || state === 'forcedup') {
@@ -904,7 +976,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         } else if (state === 'queuedup') {
             stateClass = 'queued';
             stateName = window.t('排队做种');
-        } else if (state === 'pausedup') {
+        } else if (state === 'pausedup' || state === 'stoppedup') {
             stateClass = 'paused';
             stateName = window.t('做种暂停 (已完成)');
         } else if (isCompleted) {
@@ -1181,62 +1253,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         }
     }
 
-    // 7. Picture-in-Picture (PiP) Floating Speed Monitor with Document PiP & Canvas Video PiP
+    // 7. Picture-in-Picture (PiP) Floating Speed Monitor (Document PiP / Standalone Mini Window / In-Page HUD)
     let pipWindowInstance = null;
-    let pipVideoElement = null;
-    let pipCanvasElement = null;
-    let pipCanvasCtx = null;
     let inPageFloatingHudActive = false;
-
-    function drawPipCanvas(dlStr, upStr, activeCnt) {
-        if (!pipCanvasCtx || !pipCanvasElement) return;
-        const ctx = pipCanvasCtx;
-        const w = pipCanvasElement.width;
-        const h = pipCanvasElement.height;
-
-        // Background
-        ctx.fillStyle = '#1c1c1e';
-        ctx.fillRect(0, 0, w, h);
-
-        // Header
-        ctx.fillStyle = '#8e8e93';
-        ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-        ctx.fillText('🍏 ABIT SPEED', 16, 26);
-
-        const countText = `${activeCnt !== undefined ? activeCnt : 0} 任务`;
-        const countWidth = ctx.measureText(countText).width;
-        ctx.fillText(countText, w - 16 - countWidth, 26);
-
-        // Separator line
-        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(16, 36);
-        ctx.lineTo(w - 16, 36);
-        ctx.stroke();
-
-        // Download Row
-        ctx.fillStyle = '#a1a1a6';
-        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('↓ 下载速率', 16, 75);
-
-        ctx.fillStyle = '#30d158';
-        ctx.font = 'bold 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const dlText = dlStr || '0 B/s';
-        const dlWidth = ctx.measureText(dlText).width;
-        ctx.fillText(dlText, w - 16 - dlWidth, 75);
-
-        // Upload Row
-        ctx.fillStyle = '#a1a1a6';
-        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('↑ 上传速率', 16, 125);
-
-        ctx.fillStyle = '#0a84ff';
-        ctx.font = 'bold 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const upText = upStr || '0 B/s';
-        const upWidth = ctx.measureText(upText).width;
-        ctx.fillText(upText, w - 16 - upWidth, 125);
-    }
 
     async function togglePictureInPictureMonitor() {
         // 1. 首选：Chromium 专有 Document Picture-in-Picture (DOM 全局悬浮置顶)
@@ -1380,12 +1399,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             } catch(e) {}
         }
 
-        // 2. 更新 Video PiP 画布 (Safari/Firefox)
-        if (document.pictureInPictureElement) {
-            drawPipCanvas(dlStr, upStr, activeCnt);
-        }
-
-        // 3. 更新页内悬浮 HUD
+        // 2. 更新页内悬浮 HUD
         const hud = $('#mini-pip-floating-hud');
         if (hud.length > 0 && hud.is(':visible')) {
             if (dlStr) $('#mini-hud-dl').text(dlStr);
@@ -1509,12 +1523,40 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     $.ajaxSetup({
         error: function(xhr) {
             if (xhr.status === 403 || xhr.status === 401) {
-                if (typeof fastPollTimer !== 'undefined' && fastPollTimer) clearInterval(fastPollTimer);
-                if (typeof slowPollTimer !== 'undefined' && slowPollTimer) clearInterval(slowPollTimer);
+                if (typeof fastPollTimer !== 'undefined' && fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
+                if (typeof slowPollTimer !== 'undefined' && slowPollTimer) { clearInterval(slowPollTimer); slowPollTimer = null; }
+                if (typeof detailRefreshTimer !== 'undefined' && detailRefreshTimer) { clearInterval(detailRefreshTimer); detailRefreshTimer = null; }
+                if (typeof searchRefreshTimer !== 'undefined' && searchRefreshTimer) { clearInterval(searchRefreshTimer); searchRefreshTimer = null; }
                 if (typeof openLoginModal === 'function') openLoginModal(true);
             }
         }
     });
+
+    /**
+     * Execute torrent action with automatic qBittorrent v4 (pause/resume) vs v5 (stop/start) compatibility.
+     */
+    function apiTorrentAction(action, hashes) {
+        const v5Map = { pause: 'stop', resume: 'start' };
+        let endpoint = action;
+        if (typeof qbtUseV5Actions !== 'undefined' && qbtUseV5Actions && v5Map[action]) {
+            endpoint = v5Map[action];
+        }
+
+        const dfd = $.Deferred();
+        $.post(`/api/v2/torrents/${endpoint}`, { hashes: hashes })
+            .done(function(res) { dfd.resolve(res); })
+            .fail(function(xhr) {
+                if ((xhr.status === 404 || xhr.status === 400) && v5Map[action] && endpoint === action) {
+                    if (typeof qbtUseV5Actions !== 'undefined') qbtUseV5Actions = true;
+                    $.post(`/api/v2/torrents/${v5Map[action]}`, { hashes: hashes })
+                        .done(function(res2) { dfd.resolve(res2); })
+                        .fail(function(xhr2) { dfd.reject(xhr2); });
+                } else {
+                    dfd.reject(xhr);
+                }
+            });
+        return dfd.promise();
+    }
 
 // --- [Module: chart.js] ---
 /**
@@ -1575,8 +1617,11 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
     function updateSummaryCounters() {
         let dl = 0, seed = 0, completed = 0, paused = 0, active = 0, queued = 0, err = 0;
-        
+        const activeHashes = new Set();
+
         allTorrents.forEach(t => {
+            if (!t || !t.hash) return;
+            activeHashes.add(t.hash);
             const s = getTorrentStatus(t);
             if (s.isDownloading) dl++;
             if (s.isSeeding) seed++;
@@ -1593,6 +1638,24 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             }
             previousTorrentStates.set(t.hash, s.isDownloading);
         });
+
+        // Prune hashes of removed torrents to prevent unbounded state growth
+        for (const h of previousTorrentStates.keys()) {
+            if (!activeHashes.has(h)) previousTorrentStates.delete(h);
+        }
+        if (typeof notifiedTorrentsSet !== 'undefined') {
+            for (const h of notifiedTorrentsSet) {
+                if (!activeHashes.has(h)) notifiedTorrentsSet.delete(h);
+            }
+        }
+        let selectionPruned = false;
+        for (const h of selectedTorrents) {
+            if (!activeHashes.has(h)) {
+                selectedTorrents.delete(h);
+                selectionPruned = true;
+            }
+        }
+        if (selectionPruned) updateBatchBar();
 
         $('#sum-all, #cnt-all').text(allTorrents.length);
         $('#sum-dl, #cnt-dl, #v-dl-count-num').text(dl);
@@ -1696,7 +1759,10 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                 case 'progress_desc': return (b.progress || 0) - (a.progress || 0);
                 case 'dlspeed_desc': return (b.dlspeed || 0) - (a.dlspeed || 0);
                 case 'upspeed_desc': return (b.upspeed || 0) - (a.upspeed || 0);
-                case 'eta_asc': return (a.eta || 0) - (b.eta || 0);
+                case 'eta_asc': {
+                    const normEta = v => (v && v > 0 && v < 8640000) ? v : Infinity;
+                    return normEta(a.eta) - normEta(b.eta);
+                }
                 case 'ratio_desc': return (b.ratio || 0) - (a.ratio || 0);
                 default: return 0;
             }
@@ -1705,16 +1771,36 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         return list;
     }
 
-    // --- Render Torrents ---
+    // --- Render Torrents (Diff-aware In-Place Patching + Delegated Events) ---
+    function getTorrentEtaText(t, status) {
+        if (status.isError) return '--';
+        if (status.isChecking) return window.t('校验中');
+        if (status.isCompleted || status.isSeeding) {
+            if (status.isPaused) return window.t('已暂停');
+            return status.isSeeding ? window.t('做种中') : window.t('已完成');
+        }
+        if (status.isPaused) return window.t('已暂停');
+        return formatEta(t.eta);
+    }
+
     function renderTorrents() {
         const container = $('#torrent-list-container');
         const list = getFilteredAndSortedTorrents();
 
         if (list.length === 0) {
+            lastTorrentsRenderSig = '';
             container.html(`<div style="text-align:center; padding:60px 20px; color:var(--text-sec); font-size:14px;">${window.t('当前筛选条件下无任务记录')}</div>`);
+            updateBatchBar();
             return;
         }
 
+        const sig = viewMode + '|' + list.map(t => t.hash).join(',');
+        if (sig === lastTorrentsRenderSig && patchTorrentsInPlace(list, container)) {
+            updateBatchBar();
+            return;
+        }
+
+        lastTorrentsRenderSig = sig;
         if (viewMode === 'cards') {
             renderCardsView(list, container);
         } else {
@@ -1722,6 +1808,80 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         }
 
         updateBatchBar();
+    }
+
+    function patchTorrentsInPlace(list, container) {
+        const root = container[0];
+        if (!root) return false;
+        const nodes = root.querySelectorAll(viewMode === 'cards' ? '.torrent-card[data-hash]' : 'tbody tr[data-hash]');
+        if (nodes.length !== list.length) return false;
+
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            const el = nodes[i];
+            if (!el || el.getAttribute('data-hash') !== t.hash) return false;
+
+            const isSelected = selectedTorrents.has(t.hash);
+            const status = getTorrentStatus(t);
+            const progressVal = (t.progress * 100).toFixed(1);
+            const etaStr = getTorrentEtaText(t, status);
+
+            el.classList.toggle('selected', isSelected);
+            const chk = el.querySelector('.torrent-check');
+            if (chk && chk.checked !== isSelected) chk.checked = isSelected;
+
+            const badge = el.querySelector('.t-badge');
+            if (badge) {
+                badge.className = `badge t-badge ${status.stateClass}`;
+                badge.textContent = status.stateName;
+            }
+
+            const fill = el.querySelector('.t-progress-fill');
+            if (fill) {
+                fill.className = `progress-fill t-progress-fill ${status.stateClass}`;
+                fill.style.width = `${progressVal}%`;
+            }
+
+            const toggleBtn = el.querySelector('[data-action="toggle-pause"]');
+            if (toggleBtn) {
+                toggleBtn.title = status.isPaused ? window.t('恢复') : window.t('暂停');
+                toggleBtn.setAttribute('data-next-action', status.isPaused ? 'resume' : 'pause');
+                const pathEl = toggleBtn.querySelector('path');
+                if (pathEl) pathEl.setAttribute('d', status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z');
+            }
+
+            if (viewMode === 'cards') {
+                const ratioVal = (t.ratio || 0).toFixed(2);
+                const progEl = el.querySelector('.t-prog-meta');
+                if (progEl) progEl.textContent = `${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}`;
+                const catEl = el.querySelector('.t-cat-ratio');
+                if (catEl) {
+                    catEl.innerHTML = `${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}`;
+                }
+                const speedEl = el.querySelector('.t-speed-meta');
+                if (speedEl) speedEl.textContent = `↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s`;
+                const etaEl = el.querySelector('.t-eta-meta');
+                if (etaEl) etaEl.textContent = etaStr;
+                const seedsEl = el.querySelector('.t-seeds-meta');
+                if (seedsEl) {
+                    seedsEl.textContent = `👥 ${window.t('做种: ')}${t.num_seeds || 0} (${t.num_complete || 0}) · ${window.t('节点: ')}${t.num_leechs || 0} (${t.num_incomplete || 0})`;
+                }
+            } else {
+                const progLabel = el.querySelector('.t-prog-label');
+                if (progLabel) progLabel.textContent = `${progressVal}%`;
+                const dlCell = el.querySelector('.t-dl-cell');
+                if (dlCell) dlCell.textContent = `${formatBytes(t.dlspeed)}/s`;
+                const upCell = el.querySelector('.t-up-cell');
+                if (upCell) upCell.textContent = `${formatBytes(t.upspeed)}/s`;
+                const peerCell = el.querySelector('.t-peers-cell');
+                if (peerCell) peerCell.textContent = `${t.num_seeds || 0} / ${t.num_leechs || 0}`;
+                const etaCell = el.querySelector('.t-eta-cell');
+                if (etaCell) etaCell.textContent = etaStr;
+                const ratioCell = el.querySelector('.t-ratio-cell');
+                if (ratioCell) ratioCell.textContent = (t.ratio || 0).toFixed(2);
+            }
+        }
+        return true;
     }
 
     // --- Dashboard Filter Navigation ---
@@ -1746,51 +1906,52 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         let html = '<div class="torrent-grid-container">';
         list.forEach(t => {
             const hash = t.hash;
+            const safeHash = escapeHtml(hash);
             const isSelected = selectedTorrents.has(hash);
             const status = getTorrentStatus(t);
 
             const progressVal = (t.progress * 100).toFixed(1);
             const ratioVal = (t.ratio || 0).toFixed(2);
-            const etaStr = (status.isCompleted || status.isSeeding) ? (status.isSeeding ? window.t('做种中') : window.t('已完成')) : (status.isPaused ? window.t('已暂停') : formatEta(t.eta));
+            const etaStr = getTorrentEtaText(t, status);
             const seedsText = `${window.t('做种: ')}${t.num_seeds || 0} (${t.num_complete || 0}) · ${window.t('节点: ')}${t.num_leechs || 0} (${t.num_incomplete || 0})`;
 
             html += `
-            <div class="torrent-card ${isSelected ? 'selected' : ''}" onclick="onCardClick(event, '${hash}')">
+            <div class="torrent-card ${isSelected ? 'selected' : ''}" data-hash="${safeHash}">
                 <div class="torrent-header">
-                    <input type="checkbox" class="torrent-check" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelectTorrent('${hash}', this.checked)">
+                    <input type="checkbox" class="torrent-check" data-hash="${safeHash}" ${isSelected ? 'checked' : ''}>
                     <div class="torrent-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
-                    <span class="badge ${status.stateClass}">${status.stateName}</span>
+                    <span class="badge t-badge ${status.stateClass}">${status.stateName}</span>
                 </div>
                 <div class="progress-track">
-                    <div class="progress-fill ${status.stateClass}" style="width: ${progressVal}%"></div>
+                    <div class="progress-fill t-progress-fill ${status.stateClass}" style="width: ${progressVal}%"></div>
                 </div>
                 <div class="torrent-meta">
-                    <span>${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}</span>
-                    <span>${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}</span>
+                    <span class="t-prog-meta">${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}</span>
+                    <span class="t-cat-ratio">${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}</span>
                 </div>
                 <div class="torrent-meta">
-                    <span>↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s</span>
-                    <span>${etaStr}</span>
+                    <span class="t-speed-meta">↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s</span>
+                    <span class="t-eta-meta">${etaStr}</span>
                 </div>
                 <div class="torrent-meta" style="margin-bottom:10px; font-size:11px;">
-                    <span>👥 ${seedsText}</span>
-                    <span style="font-family:monospace; font-size:10px; color:var(--text-ter);">${hash.substring(0, 8)}...</span>
+                    <span class="t-seeds-meta">👥 ${seedsText}</span>
+                    <span style="font-family:monospace; font-size:10px; color:var(--text-ter);">${safeHash.substring(0, 8)}...</span>
                 </div>
                 <div class="torrent-ctrls">
                     <div class="torrent-save-path" title="${escapeHtml(t.save_path || window.t('默认路径'))}">
                         📁 ${escapeHtml(t.save_path || window.t('默认路径'))}
                     </div>
                     <div class="torrent-btns">
-                        <button class="icon-btn" title="${window.t('详情')}" onclick="event.stopPropagation(); openTorrentDetail('${hash}')">
+                        <button class="icon-btn" data-action="detail" data-hash="${safeHash}" title="${window.t('详情')}">
                             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
                         </button>
-                        <button class="icon-btn" title="${window.t('重新下载')}" onclick="event.stopPropagation(); redownloadTorrent('${hash}')">
+                        <button class="icon-btn" data-action="redownload" data-hash="${safeHash}" title="${window.t('重新下载')}">
                             <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
                         </button>
-                        <button class="icon-btn" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}" onclick="event.stopPropagation(); torrentAction('${status.isPaused ? 'resume' : 'pause'}', '${hash}')">
+                        <button class="icon-btn" data-action="toggle-pause" data-next-action="${status.isPaused ? 'resume' : 'pause'}" data-hash="${safeHash}" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}">
                             <svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg>
                         </button>
-                        <button class="icon-btn danger" title="${window.t('删除')}" onclick="event.stopPropagation(); confirmSingleDelete('${hash}', '${escapeHtml(t.name)}')">
+                        <button class="icon-btn danger" data-action="delete" data-hash="${safeHash}" data-name="${escapeHtml(t.name)}" title="${window.t('删除')}">
                             <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                         </button>
                     </div>
@@ -1802,12 +1963,13 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     }
 
     function renderTableView(list, container) {
+        const allVisibleSelected = list.length > 0 && list.every(t => selectedTorrents.has(t.hash));
         let html = `
         <div class="torrent-table-wrap">
             <table class="torrent-table">
                 <thead>
                     <tr>
-                        <th style="width:30px;"><input type="checkbox" class="torrent-check" onchange="toggleSelectAllTorrents(this.checked)"></th>
+                        <th style="width:30px;"><input type="checkbox" class="torrent-check t-select-all" ${allVisibleSelected ? 'checked' : ''}></th>
                         <th>${window.t('名称')}</th>
                         <th>${window.t('状态')}</th>
                         <th>${window.t('大小')}</th>
@@ -1824,32 +1986,33 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
         list.forEach(t => {
             const hash = t.hash;
+            const safeHash = escapeHtml(hash);
             const isSelected = selectedTorrents.has(hash);
             const status = getTorrentStatus(t);
 
             const progressVal = (t.progress * 100).toFixed(1);
-            const etaStr = (status.isCompleted || status.isSeeding) ? (status.isSeeding ? window.t('做种中') : window.t('已完成')) : (status.isPaused ? window.t('已暂停') : formatEta(t.eta));
+            const etaStr = getTorrentEtaText(t, status);
             html += `
-            <tr class="${isSelected ? 'selected' : ''}" onclick="onCardClick(event, '${hash}')">
-                <td><input type="checkbox" class="torrent-check" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelectTorrent('${hash}', this.checked)"></td>
+            <tr class="${isSelected ? 'selected' : ''}" data-hash="${safeHash}">
+                <td><input type="checkbox" class="torrent-check" data-hash="${safeHash}" ${isSelected ? 'checked' : ''}></td>
                 <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600;" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</td>
-                <td><span class="badge ${status.stateClass}">${status.stateName}</span></td>
+                <td><span class="badge t-badge ${status.stateClass}">${status.stateName}</span></td>
                 <td>${formatBytes(t.size)}</td>
                 <td style="min-width:100px;">
-                    <div style="font-size:11px; margin-bottom:2px;">${progressVal}%</div>
-                    <div class="progress-track" style="margin:0; height:5px;"><div class="progress-fill ${status.stateClass}" style="width:${progressVal}%"></div></div>
+                    <div class="t-prog-label" style="font-size:11px; margin-bottom:2px;">${progressVal}%</div>
+                    <div class="progress-track" style="margin:0; height:5px;"><div class="progress-fill t-progress-fill ${status.stateClass}" style="width:${progressVal}%"></div></div>
                 </td>
-                <td style="color:var(--success); font-weight:600;">${formatBytes(t.dlspeed)}/s</td>
-                <td style="color:var(--accent); font-weight:600;">${formatBytes(t.upspeed)}/s</td>
-                <td style="font-size:11px; color:var(--text-sec); white-space:nowrap;">${t.num_seeds || 0} / ${t.num_leechs || 0}</td>
-                <td>${etaStr}</td>
-                <td>${(t.ratio||0).toFixed(2)}</td>
+                <td class="t-dl-cell" style="color:var(--success); font-weight:600;">${formatBytes(t.dlspeed)}/s</td>
+                <td class="t-up-cell" style="color:var(--accent); font-weight:600;">${formatBytes(t.upspeed)}/s</td>
+                <td class="t-peers-cell" style="font-size:11px; color:var(--text-sec); white-space:nowrap;">${t.num_seeds || 0} / ${t.num_leechs || 0}</td>
+                <td class="t-eta-cell">${etaStr}</td>
+                <td class="t-ratio-cell">${(t.ratio||0).toFixed(2)}</td>
                 <td style="text-align:right;">
                     <div style="display:inline-flex; gap:4px;">
-                        <button class="icon-btn" title="${window.t('详情')}" onclick="event.stopPropagation(); openTorrentDetail('${hash}')"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></button>
-                        <button class="icon-btn" title="${window.t('重新下载')}" onclick="event.stopPropagation(); redownloadTorrent('${hash}')"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
-                        <button class="icon-btn" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}" onclick="event.stopPropagation(); torrentAction('${status.isPaused ? 'resume' : 'pause'}', '${hash}')"><svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg></button>
-                        <button class="icon-btn danger" title="${window.t('删除')}" onclick="event.stopPropagation(); confirmSingleDelete('${hash}', '${escapeHtml(t.name)}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                        <button class="icon-btn" data-action="detail" data-hash="${safeHash}" title="${window.t('详情')}"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></button>
+                        <button class="icon-btn" data-action="redownload" data-hash="${safeHash}" title="${window.t('重新下载')}"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
+                        <button class="icon-btn" data-action="toggle-pause" data-next-action="${status.isPaused ? 'resume' : 'pause'}" data-hash="${safeHash}" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}"><svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg></button>
+                        <button class="icon-btn danger" data-action="delete" data-hash="${safeHash}" data-name="${escapeHtml(t.name)}" title="${window.t('删除')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                     </div>
                 </td>
             </tr>`;
@@ -1858,6 +2021,31 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         html += '</tbody></table></div>';
         container.html(html);
     }
+
+    // Delegated event listeners for torrent cards & table rows (XSS-safe, quote-safe)
+    $(function() {
+        $('#torrent-list-container')
+            .on('click', '.torrent-check.t-select-all', function(e) {
+                e.stopPropagation();
+                toggleSelectAllTorrents(this.checked);
+            })
+            .on('click', '.torrent-check:not(.t-select-all)', function(e) {
+                e.stopPropagation();
+                toggleSelectTorrent(this.getAttribute('data-hash'), this.checked);
+            })
+            .on('click', '[data-action]', function(e) {
+                e.stopPropagation();
+                const action = this.getAttribute('data-action');
+                const hash = this.getAttribute('data-hash');
+                if (action === 'detail') openTorrentDetail(hash);
+                else if (action === 'redownload') redownloadTorrent(hash);
+                else if (action === 'toggle-pause') torrentAction(this.getAttribute('data-next-action'), hash);
+                else if (action === 'delete') confirmSingleDelete(hash, this.getAttribute('data-name') || hash);
+            })
+            .on('click', '.torrent-card[data-hash], .torrent-table tbody tr[data-hash]', function(e) {
+                onCardClick(e, this.getAttribute('data-hash'));
+            });
+    });
 
     // --- Selection Management ---
     function onCardClick(e, hash) {
@@ -1891,6 +2079,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
     function updateBatchBar() {
         const count = selectedTorrents.size;
+        const list = getFilteredAndSortedTorrents();
+        const allSel = list.length > 0 && list.every(t => selectedTorrents.has(t.hash));
+        $('#select-all-check').prop('checked', allSel);
         if (count > 0) {
             $('#batch-count').text(count);
             $('#batch-bar').css('display', 'flex');
@@ -1901,8 +2092,10 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
     // --- Single & Batch Actions ---
     function torrentAction(action, hash) {
-        $.post(`/api/v2/torrents/${action}`, { hashes: hash }, function() {
+        apiTorrentAction(action, hash).done(function() {
             pollFastData();
+        }).fail(function(xhr) {
+            showToast(window.t('操作失败，请检查网络连接') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
         });
     }
 
@@ -1982,21 +2175,27 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             const tags = t ? (t.tags || '') : '';
             const magnetUri = t ? (t.magnet_uri || '') : '';
 
-            // 1. 尝试通过 export API 导出 .torrent 二进制文件
+            // 1. 尝试通过 export API 导出 .torrent 二进制文件并校验 bencode 格式
             let torrentBlob = null;
             try {
-                const res = await fetch(`/api/v2/torrents/export?hash=${hash}`);
+                const res = await fetch(`/api/v2/torrents/export?hash=${encodeURIComponent(hash)}`);
                 if (res.ok) {
-                    torrentBlob = await res.blob();
-                    if (torrentBlob && torrentBlob.size === 0) torrentBlob = null;
+                    const candidate = await res.blob();
+                    if (candidate && candidate.size > 0) {
+                        const firstByte = new Uint8Array(await candidate.slice(0, 1).arrayBuffer())[0];
+                        if (firstByte === 0x64) { // 'd' -> valid bencoded torrent dictionary
+                            torrentBlob = candidate;
+                        }
+                    }
                 }
             } catch (e) {
                 console.warn(`[Redownload] Failed to export torrent ${hash}:`, e);
             }
 
-            // 2. 检查是否有种子 Blob 或磁力链接
-            if (!torrentBlob && !magnetUri) {
-                // 导出和磁链皆不可用，降级为强制校验并明确提示
+            // 2. 在删除任何数据前，先校验是否具备可用的种子 Blob 或合法磁力链接
+            const hasValidMagnet = /^magnet:\?/i.test(magnetUri);
+            if (!torrentBlob && !hasValidMagnet) {
+                // 导出和磁链皆不可用，安全降级为强制校验（绝不误删本地文件）
                 try {
                     await $.post('/api/v2/torrents/recheck', { hashes: hash });
                     fallbackCount++;
@@ -2010,7 +2209,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             const formData = new FormData();
             if (torrentBlob && torrentBlob.size > 0) {
                 formData.append('torrents', torrentBlob, `${(t && t.name) ? t.name : hash}.torrent`);
-            } else if (magnetUri) {
+            } else {
                 formData.append('urls', magnetUri);
             }
             if (savepath) formData.append('savepath', savepath);
@@ -2018,14 +2217,20 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             if (tags) formData.append('tags', tags);
             formData.append('paused', 'false');
 
-            // 4. 先尝试重新添加（不删除），验证 API 可达性
-            let addSuccess = false;
+            // 4. 删除原有任务与本地文件，轮询确认移除后再重新添加
             try {
-                // 4a. 删除原有任务及已下载本地文件
                 await $.post('/api/v2/torrents/delete', { hashes: hash, deleteFiles: 'true' });
-                // 延时等待 qBittorrent 释放文件占用（动态等待，最长 1.5s）
-                await new Promise(resolve => setTimeout(resolve, 600));
-                // 4b. 重新添加任务从 0% 开始下载
+
+                for (let attempt = 0; attempt < 6; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 350));
+                    try {
+                        const existing = await $.getJSON(`/api/v2/torrents/info?hashes=${encodeURIComponent(hash)}`);
+                        if (!Array.isArray(existing) || existing.length === 0) break;
+                    } catch (e) {
+                        break;
+                    }
+                }
+
                 const addRes = await $.ajax({
                     url: '/api/v2/torrents/add',
                     type: 'POST',
@@ -2033,9 +2238,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                     processData: false,
                     contentType: false
                 });
-                // qBittorrent 成功返回 "Ok." 字符串
                 if (String(addRes || '').trim().startsWith('Ok')) {
-                    addSuccess = true;
                     successCount++;
                 } else {
                     failCount++;
@@ -2067,12 +2270,12 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     function batchTorrentAction(action) {
         if (selectedTorrents.size === 0) return;
         const hashesStr = Array.from(selectedTorrents).join('|');
-        $.post(`/api/v2/torrents/${action}`, { hashes: hashesStr }, function() {
+        apiTorrentAction(action, hashesStr).done(function() {
             clearTorrentSelection();
             pollFastData();
             showToast(window.t('批量操作已完成'));
         }).fail(function(xhr) {
-            showToast(window.t('批量操作失败，请检查网络连接或重新登录') + (xhr.status ? ` (${xhr.status})` : ''), false);
+            showToast(window.t('批量操作失败，请检查网络连接或重新登录') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
         });
     }
 
@@ -2188,7 +2391,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         if (!activeDetailHash || $('#detail-modal').is(':hidden')) return;
 
         if (activeDetailSubTab === 'dt-files') {
-            $.getJSON(`/api/v2/torrents/files?hash=${activeDetailHash}`, function(files) {
+            if ($('#dt-files select:focus').length > 0) return;
+            $.getJSON(`/api/v2/torrents/files?hash=${encodeURIComponent(activeDetailHash)}`, function(files) {
+                if ($('#dt-files select:focus').length > 0) return;
                 if (!files || files.length === 0) {
                     $('#dt-files').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无文件树数据')}</div>`);
                     return;
@@ -2205,7 +2410,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                             <div style="font-weight:600; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;" title="${escapeHtml(f.name)}">📄 ${escapeHtml(f.name)}</div>
                             <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${sizeFormatted} · ${progressPercent}%</div>
                         </div>
-                        <select class="select-custom" style="padding:4px 8px; font-size:12px;" onchange="setFilePriority(${idx}, this.value)">
+                        <select class="select-custom dt-file-prio" data-file-idx="${idx}" style="padding:4px 8px; font-size:12px;">
                             <option value="0" ${prio === 0 ? 'selected' : ''}>${window.t('不下载')}</option>
                             <option value="1" ${prio === 1 ? 'selected' : ''}>${window.t('常规优先级')}</option>
                             <option value="6" ${prio === 6 ? 'selected' : ''}>${window.t('高优先级')}</option>
@@ -2216,22 +2421,27 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                 $('#dt-files').html(html);
             });
         } else if (activeDetailSubTab === 'dt-pieces') {
-            $.getJSON(`/api/v2/torrents/pieceStates?hash=${activeDetailHash}`, function(pieces) {
+            $.getJSON(`/api/v2/torrents/pieceStates?hash=${encodeURIComponent(activeDetailHash)}`, function(pieces) {
                 if (!pieces || pieces.length === 0) return;
                 cachedPieces = pieces;
                 drawPiecesCanvas(pieces);
             });
         } else if (activeDetailSubTab === 'dt-trackers') {
-            $.getJSON(`/api/v2/torrents/trackers?hash=${activeDetailHash}`, function(trackers) {
+            if ($('#dt-trackers-add-bar').length === 0) {
+                $('#dt-trackers').html(
+                    `<div id="dt-trackers-add-bar" style="margin-bottom:12px; display:flex; gap:8px;">` +
+                    `<input class="input-box" id="single-tracker-url" placeholder="${window.t('添加 Tracker URL (udp://...)')}" style="flex:1;">` +
+                    `<button class="btn" onclick="submitAddTrackers(false)" style="padding:6px 12px; font-size:12px;">${window.t('+ 添加')}</button>` +
+                    `</div><div id="dt-trackers-list"></div>`
+                );
+            }
+            $.getJSON(`/api/v2/torrents/trackers?hash=${encodeURIComponent(activeDetailHash)}`, function(trackers) {
+                const listEl = $('#dt-trackers-list');
                 if (!trackers || trackers.length === 0) {
-                    $('#dt-trackers').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无 Trackers')}</div>`);
+                    listEl.html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无 Trackers')}</div>`);
                     return;
                 }
-                let html = '<div style="margin-bottom:12px; display:flex; gap:8px;">';
-                html += `<input class="input-box" id="single-tracker-url" placeholder="${window.t('添加 Tracker URL (udp://...)')}" style="flex:1;">`;
-                html += `<button class="btn" onclick="submitAddTrackers(false)" style="padding:6px 12px; font-size:12px;">${window.t('+ 添加')}</button>`;
-                html += '</div>';
-
+                let html = '';
                 trackers.forEach(t => {
                     if (!t.url) return;
                     // status: 0=禁用, 1=未联系, 2=工作中, 3=更新中, 4=错误
@@ -2261,10 +2471,10 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                         <span class="badge ${trackerBadgeClass}">${trackerBadgeText}</span>
                     </div>`;
                 });
-                $('#dt-trackers').html(html);
+                listEl.html(html);
             });
         } else if (activeDetailSubTab === 'dt-peers') {
-            $.getJSON(`/api/v2/sync/torrentPeers?hash=${activeDetailHash}`, function(res) {
+            $.getJSON(`/api/v2/sync/torrentPeers?hash=${encodeURIComponent(activeDetailHash)}`, function(res) {
                 if (!res || !res.peers) {
                     $('#dt-peers').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无连接节点')}</div>`);
                     return;
@@ -2323,13 +2533,24 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         });
     }
 
+    // Delegated listener for file priority changes
+    $(function() {
+        $('#dt-files').on('change', '.dt-file-prio', function() {
+            setFilePriority(parseInt(this.getAttribute('data-file-idx'), 10), this.value);
+        });
+    });
+
     // --- Canvas Pieces Rendering ---
     function drawPiecesCanvas(pieces) {
         const canvas = document.getElementById('piecesCanvas');
-        if (!canvas) return;
+        if (!canvas || !pieces || pieces.length === 0) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            requestAnimationFrame(() => drawPiecesCanvas(pieces));
+            return;
+        }
         const ctx = canvas.getContext('2d');
         const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
         canvas.width = rect.width * dpr;
         canvas.height = rect.height * dpr;
         ctx.scale(dpr, dpr);
@@ -2358,7 +2579,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             ctx.fillRect(x, y, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
         });
 
-        // Hover tooltip
+        // Hover tooltip (positioned relative to canvas parent container)
         canvas.onmousemove = function(e) {
             const cx = e.offsetX;
             const cy = e.offsetY;
@@ -2369,7 +2590,11 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                 const statusNames = [window.t('未下载'), window.t('下载中'), window.t('已完成')];
                 const tip = $('#pieces-tooltip');
                 tip.text(`${window.t('区块 #')}${idx}: ${statusNames[pieces[idx]] || '?'}`);
-                tip.css({ left: e.pageX + 10, top: e.pageY + 10 }).show();
+                const tipW = tip.outerWidth() || 110;
+                const tipH = tip.outerHeight() || 24;
+                const left = Math.min(Math.max(4, cx + 12), Math.max(4, rect.width - tipW - 4));
+                const top = Math.min(Math.max(4, cy + 12), Math.max(4, rect.height - tipH - 4));
+                tip.css({ left: left, top: top }).show();
             } else {
                 $('#pieces-tooltip').hide();
             }
@@ -2394,14 +2619,16 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             $.post('/api/v2/torrents/addTrackers', { hashes: allHashes, urls: urls }, function() {
                 showToast(`${window.t('已成功为全部 ')}${allTorrents.length}${window.t(' 个任务批量追加 Tracker！')}`);
                 $('#global-tracker-urls').val('');
-            }).fail(function() {
-                showToast(window.t('批量 Tracker 请求已发送！'));
+            }).fail(function(xhr) {
+                showToast(window.t('批量追加 Tracker 失败') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
             });
         } else {
             $.post('/api/v2/torrents/addTrackers', { hash: activeDetailHash, urls: urls }, function() {
                 showToast(window.t('Tracker 追加成功！'));
                 $('#single-tracker-url').val('');
                 refreshActiveDetailSubTab();
+            }).fail(function(xhr) {
+                showToast(window.t('Tracker 追加失败') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
             });
         }
     }
@@ -2426,7 +2653,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
         let formData = new FormData();
         if (fileInput.files.length > 0) {
-            formData.append('torrents', fileInput.files[0]);
+            for (let i = 0; i < fileInput.files.length; i++) {
+                formData.append('torrents', fileInput.files[i]);
+            }
         }
         if (urls) {
             formData.append('urls', urls);
@@ -2492,18 +2721,20 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
         let html = '';
         installedPlugins.forEach(p => {
+            const safeName = escapeHtml(p.name);
+            const safeUrl = escapeHtml(safeHttpUrl(p.url));
             html += `
             <div class="list-row">
                 <div style="flex:1; overflow:hidden;">
                     <div style="font-weight:700; font-size:14px;">${escapeHtml(p.fullName || p.name)} <span style="font-size:11px; color:var(--text-sec); font-weight:normal;">v${escapeHtml(p.version || '1.0')}</span></div>
-                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">URL: <a href="${escapeHtml(p.url)}" target="_blank" style="color:var(--accent); text-decoration:none;">${escapeHtml(p.url)}</a></div>
+                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">URL: <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">${escapeHtml(p.url)}</a></div>
                 </div>
                 <div style="display:flex; align-items:center; gap:10px;">
                     <label class="switch">
-                        <input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="togglePluginEnabled('${escapeHtml(p.name)}', this.checked)">
+                        <input type="checkbox" class="search-plugin-toggle" data-plugin-name="${safeName}" ${p.enabled ? 'checked' : ''}>
                         <span class="slider"></span>
                     </label>
-                    <button class="icon-btn danger" onclick="uninstallSearchPlugin('${escapeHtml(p.name)}')" title="${window.t('卸载插件')}">
+                    <button class="icon-btn danger search-plugin-uninstall" data-plugin-name="${safeName}" title="${window.t('卸载插件')}">
                         <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                     </button>
                 </div>
@@ -2538,7 +2769,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                     <div style="font-weight:700; font-size:13px; margin-bottom:2px;">${escapeHtml(preset.name)}</div>
                     <div style="font-size:11px; color:var(--text-sec); margin-bottom:10px; line-height:1.4;">${escapeHtml(preset.desc)}</div>
                 </div>
-                <button class="btn ${isInstalled ? 'secondary' : ''}" style="padding:6px 12px; font-size:11px;" onclick="installPresetPlugin('${preset.url}')" ${isInstalled ? 'disabled style="opacity:0.6;"' : ''}>
+                <button class="btn ${isInstalled ? 'secondary' : ''} search-preset-install" data-plugin-url="${escapeHtml(preset.url)}" style="padding:6px 12px; font-size:11px;${isInstalled ? ' opacity:0.6;' : ''}" ${isInstalled ? 'disabled' : ''}>
                     ${isInstalled ? window.t('✓ 已安装') : window.t('+ 一键安装')}
                 </button>
             </div>`;
@@ -2568,37 +2799,39 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         });
 
         if (uninstalled.length === 0) {
-            return showToast('所有推荐插件均已安装完毕！');
+            return showToast(window.t('所有推荐插件均已安装完毕！'));
         }
 
-        showToast(`正在批量安装 ${uninstalled.length} 个优质检索插件...`);
+        showToast(`${window.t('正在批量安装 ')}${uninstalled.length}${window.t(' 个优质检索插件...')}`);
         const sources = uninstalled.map(p => p.url).join('|');
         $.post('/api/v2/search/installPlugin', { sources: sources }, function() {
-            showToast('批量插件安装指令已发出，正在同步...');
+            showToast(window.t('批量插件安装指令已发出，正在同步...'));
             setTimeout(fetchSearchPlugins, 3000);
         }).fail(function() {
-            showToast('批量安装请求失败，请检查网络连接', false);
+            showToast(window.t('批量安装请求失败，请检查网络连接'), false);
         });
     }
 
     function updateSearchPlugins() {
-        showToast('正在检查并更新搜索插件...');
+        showToast(window.t('正在检查并更新搜索插件...'));
         $.post('/api/v2/search/updatePlugins', function() {
-            showToast('插件更新指令已发送，正在拉取最新版本');
+            showToast(window.t('插件更新指令已发送，正在拉取最新版本'));
             setTimeout(fetchSearchPlugins, 2500);
         }).fail(function() {
-            showToast('更新指令发送失败', false);
+            showToast(window.t('更新指令发送失败'), false);
         });
     }
 
     function submitInstallCustomPlugin() {
         const url = $('#custom-plugin-url').val().trim();
-        if (!url) return showToast('请输入有效的插件 URL', false);
+        if (!url) return showToast(window.t('请输入有效的插件 URL'), false);
         $.post('/api/v2/search/installPlugin', { sources: url }, function() {
             closeModal('install-plugin-modal');
             $('#custom-plugin-url').val('');
-            showToast('自定义插件安装指令已发出');
+            showToast(window.t('自定义插件安装指令已发出'));
             setTimeout(fetchSearchPlugins, 2000);
+        }).fail(function() {
+            showToast(window.t('安装失败，请确认服务器已安装 Python3'), false);
         });
     }
 
@@ -2614,14 +2847,6 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         $.post('/api/v2/search/uninstallPlugin', { names: pluginName }, function() {
             showToast(`${window.t('已卸载插件: ')}${pluginName}`);
             fetchSearchPlugins();
-        });
-    }
-
-    function updateSearchPlugins() {
-        showToast('正在检查并更新所有搜索插件...');
-        $.post('/api/v2/search/updatePlugins', function() {
-            showToast('已发起插件在线更新');
-            setTimeout(fetchSearchPlugins, 3000);
         });
     }
 
@@ -2677,7 +2902,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                             📦 ${sizeFormatted} · 👤 ${window.t('做种: ')}<span style="color:var(--success); font-weight:700;">${item.nbSeeders}</span> · ${window.t('吸血: ')}${item.nbLeechers} · ${window.t('来源: ')}${escapeHtml(item.siteUrl || '插件')}
                         </div>
                     </div>
-                    <button class="btn" style="padding:8px 16px; font-size:12px; flex-shrink:0;" onclick="addMagnetFromSearch('${escapeHtml(item.fileUrl)}')">${window.t('下载')}</button>
+                    <button class="btn search-result-download" data-file-url="${escapeHtml(item.fileUrl)}" style="padding:8px 16px; font-size:12px; flex-shrink:0;">${window.t('下载')}</button>
                 </div>
             </div>`;
         });
@@ -2808,7 +3033,12 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             method: 'POST',
             data: { urls: url },
             dataType: 'text',
-            success: function () {
+            success: function (res) {
+                const body = String(res || '').trim();
+                if (body === 'Fails.') {
+                    showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。请打开源链接或复制磁力链接手动添加。'), false);
+                    return;
+                }
                 showToast(isMagnet ? window.t('✅ 磁力链接已成功添加，开始下载！') : window.t('✅ 已发送下载指令'));
                 if (typeof pollFastData === 'function') pollFastData();
                 // 稍后主动刷新任务列表，让新任务尽快出现
@@ -2834,30 +3064,34 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             addTorrentUrl(url, isMagnet);
             return;
         }
-        // 下载页链接无法被 qBittorrent 直接解析（实测返回 200 但不创建任务）：
-        // 先通过代理解析页面提取磁力 / .torrent 链接，再尝试添加。
-        showToast(window.t('正在解析下载页，提取磁力链接...'));
-        $.ajax({
-            url: '/api/v2/abit/resolve',
-            method: 'POST',
-            data: { url: url },
-            dataType: 'json',
-            success: function (res) {
-                const candidates = (res && res.magnets && res.magnets.length)
-                    ? res.magnets
-                    : (res && res.torrents && res.torrents.length) ? res.torrents : [];
-                if (candidates.length) {
-                    addTorrentUrl(candidates[0], /^magnet:\?/i.test(candidates[0]));
-                } else {
+        if (typeof hasDevResolver !== 'undefined' && hasDevResolver) {
+            // 本地开发代理模式下尝试解析下载页提取磁力 / .torrent 链接
+            showToast(window.t('正在解析下载页，提取磁力链接...'));
+            $.ajax({
+                url: '/api/v2/abit/resolve',
+                method: 'POST',
+                data: { url: url },
+                dataType: 'json',
+                success: function (res) {
+                    const candidates = (res && res.magnets && res.magnets.length)
+                        ? res.magnets
+                        : (res && res.torrents && res.torrents.length) ? res.torrents : [];
+                    if (candidates.length) {
+                        addTorrentUrl(candidates[0], /^magnet:\?/i.test(candidates[0]));
+                    } else {
+                        showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
+                        addTorrentUrl(url, false);
+                    }
+                },
+                error: function () {
                     showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
                     addTorrentUrl(url, false);
                 }
-            },
-            error: function () {
-                showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
-                addTorrentUrl(url, false);
-            }
-        });
+            });
+        } else {
+            // 原生 qBittorrent 环境无 /api/v2/abit/resolve 接口，直接交由 qBittorrent 尝试拉取或提示
+            addTorrentUrl(url, false);
+        }
     }
 
     // ---- Search results persistence (survives page refresh) ----
@@ -2902,9 +3136,25 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         return true;
     }
 
-    // Restore previous search results once DOM is ready
+    // Restore previous search results & bind delegated events once DOM is ready
     $(function () {
         restoreSearchState();
+
+        $('#installed-plugins-list')
+            .on('change', '.search-plugin-toggle', function () {
+                togglePluginEnabled(this.getAttribute('data-plugin-name'), this.checked);
+            })
+            .on('click', '.search-plugin-uninstall', function () {
+                uninstallSearchPlugin(this.getAttribute('data-plugin-name'));
+            });
+
+        $('#preset-plugins-grid').on('click', '.search-preset-install', function () {
+            installPresetPlugin(this.getAttribute('data-plugin-url'));
+        });
+
+        $('#search-results-container').on('click', '.search-result-download', function () {
+            addMagnetFromSearch(this.getAttribute('data-file-url'));
+        });
     });
 
     // Persist state when the page is about to be refreshed
@@ -2946,6 +3196,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         Object.keys(feeds).forEach(key => {
             const feed = feeds[key];
             const articles = feed.articles || [];
+            const safeKey = escapeHtml(key);
             html += `
             <div class="card" style="margin-bottom:10px;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
@@ -2954,9 +3205,9 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                         <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${window.t('URL: ')}${escapeHtml(feed.url || key)} · ${window.t('文章数: ')}${articles.length}</div>
                     </div>
                     <div style="display:flex; gap:6px;">
-                        <button class="btn secondary" style="padding:6px 12px; font-size:12px;" onclick="viewRssArticles('${escapeHtml(key)}')">${window.t('浏览文章')}</button>
-                        <button class="btn secondary" style="padding:6px 12px; font-size:12px;" onclick="refreshRssFeed('${escapeHtml(key)}')">${window.t('刷新')}</button>
-                        <button class="icon-btn danger" style="width:30px; height:30px;" title="${window.t('删除订阅源')}" onclick="deleteRssFeed('${escapeHtml(key)}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                        <button class="btn secondary rss-feed-view" data-feed-key="${safeKey}" style="padding:6px 12px; font-size:12px;">${window.t('浏览文章')}</button>
+                        <button class="btn secondary rss-feed-refresh" data-feed-key="${safeKey}" style="padding:6px 12px; font-size:12px;">${window.t('刷新')}</button>
+                        <button class="icon-btn danger rss-feed-delete" data-feed-key="${safeKey}" style="width:30px; height:30px;" title="${window.t('删除订阅源')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                     </div>
                 </div>
             </div>`;
@@ -2978,7 +3229,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                         <div style="font-weight:600; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;" title="${escapeHtml(art.title)}">${escapeHtml(art.title)}</div>
                         <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${window.t('发布时间: ')}${art.date ? formatTimestamp(art.date) : '--'}</div>
                     </div>
-                    <button class="btn" style="padding:6px 12px; font-size:11px;" onclick="addMagnetFromSearch('${escapeHtml(art.torrentURL || art.link)}')">${window.t('下载')}</button>
+                    <button class="btn rss-article-download" data-file-url="${escapeHtml(art.torrentURL || art.link)}" style="padding:6px 12px; font-size:11px;">${window.t('下载')}</button>
                 </div>`;
             });
             $('#rss-articles-list').html(html);
@@ -3041,7 +3292,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                             ${window.t('包含: ')}<code>${escapeHtml(r.mustContain || window.t('所有'))}</code> · ${window.t('排除: ')}<code>${escapeHtml(r.mustNotContain || window.t('无'))}</code> · ${window.t('· 分类: ')}${r.assignedCategory ? `🏷 ${escapeHtml(r.assignedCategory)}` : window.t('无')}
                         </div>
                     </div>
-                    <button class="icon-btn danger" onclick="deleteRssRule('${escapeHtml(name)}')" title="${window.t('删除规则')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                    <button class="icon-btn danger rss-rule-delete" data-rule-name="${escapeHtml(name)}" title="${window.t('删除规则')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                 </div>
             </div>`;
         });
@@ -3098,13 +3349,52 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             return;
         }
 
-        let html = '<div class="card"><div style="display:flex; flex-wrap:wrap; gap:8px;">';
+        let html = '<div class="card"><div style="display:flex; flex-direction:column; gap:8px;">';
         Object.keys(allCategories).forEach(cat => {
-            html += `<span class="badge category" style="font-size:12px; padding:6px 12px;">🏷️ ${escapeHtml(cat)}</span>`;
+            const info = allCategories[cat] || {};
+            const safeCat = escapeHtml(cat);
+            html += `
+            <div class="list-row">
+                <div style="flex:1; overflow:hidden;">
+                    <div style="font-weight:700; font-size:13px;">🏷️ ${safeCat}</div>
+                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${escapeHtml(info.savePath || window.t('默认路径'))}</div>
+                </div>
+                <button class="icon-btn danger cat-delete-btn" data-cat-name="${safeCat}" title="${window.t('删除分类')}">
+                    <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </button>
+            </div>`;
         });
         html += '</div></div>';
         container.html(html);
     }
+
+    function deleteCategory(name) {
+        if (!name || !confirm(`${window.t('确定要删除分类 ')}[${name}]${window.t(' 吗？')}`)) return;
+        $.post('/api/v2/torrents/removeCategories', { categories: name }, function() {
+            showToast(window.t('已删除分类'));
+            if (currentCategory === name) currentCategory = 'all';
+            pollSlowData();
+        });
+    }
+
+    $(function() {
+        $('#rss-feed-list-container')
+            .on('click', '.rss-feed-view', function() { viewRssArticles(this.getAttribute('data-feed-key')); })
+            .on('click', '.rss-feed-refresh', function() { refreshRssFeed(this.getAttribute('data-feed-key')); })
+            .on('click', '.rss-feed-delete', function() { deleteRssFeed(this.getAttribute('data-feed-key')); });
+
+        $('#rss-articles-list').on('click', '.rss-article-download', function() {
+            addMagnetFromSearch(this.getAttribute('data-file-url'));
+        });
+
+        $('#rss-rules-container').on('click', '.rss-rule-delete', function() {
+            deleteRssRule(this.getAttribute('data-rule-name'));
+        });
+
+        $('#categories-container').on('click', '.cat-delete-btn', function() {
+            deleteCategory(this.getAttribute('data-cat-name'));
+        });
+    });
 
     function submitCreateCategory() {
         const name = $('#new-cat-name').val().trim();
@@ -3140,15 +3430,29 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
  */
 
 // --- Comprehensive System Preferences Loading & Saving ---
+    function parseFiniteInt(val, fallback) {
+        if (val === '' || val === null || val === undefined) return fallback;
+        const n = parseInt(val, 10);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    function parseFiniteFloat(val, fallback) {
+        if (val === '' || val === null || val === undefined) return fallback;
+        const n = parseFloat(val);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
     function loadAllSystemPreferences() {
         $.getJSON('/api/v2/app/preferences', function(prefs) {
             if (!prefs) return;
 
-            // Speed
-            const dlLimit = prefs.dl_limit_global ? Math.round(prefs.dl_limit_global / 1024) : (prefs.global_dl_limit ? Math.round(prefs.global_dl_limit / 1024) : '');
-            const upLimit = prefs.up_limit_global ? Math.round(prefs.up_limit_global / 1024) : (prefs.global_up_limit ? Math.round(prefs.global_up_limit / 1024) : '');
-            const altDl = prefs.alt_dl_limit ? Math.round(prefs.alt_dl_limit / 1024) : '';
-            const altUp = prefs.alt_up_limit ? Math.round(prefs.alt_up_limit / 1024) : '';
+            // Speed (qBittorrent WebAPI v2 uses dl_limit / up_limit)
+            const rawDl = prefs.dl_limit !== undefined ? prefs.dl_limit : (prefs.dl_limit_global !== undefined ? prefs.dl_limit_global : prefs.global_dl_limit);
+            const rawUp = prefs.up_limit !== undefined ? prefs.up_limit : (prefs.up_limit_global !== undefined ? prefs.up_limit_global : prefs.global_up_limit);
+            const dlLimit = (rawDl !== undefined && rawDl !== null && rawDl >= 0) ? Math.round(rawDl / 1024) : '';
+            const upLimit = (rawUp !== undefined && rawUp !== null && rawUp >= 0) ? Math.round(rawUp / 1024) : '';
+            const altDl = (prefs.alt_dl_limit !== undefined && prefs.alt_dl_limit !== null && prefs.alt_dl_limit >= 0) ? Math.round(prefs.alt_dl_limit / 1024) : '';
+            const altUp = (prefs.alt_up_limit !== undefined && prefs.alt_up_limit !== null && prefs.alt_up_limit >= 0) ? Math.round(prefs.alt_up_limit / 1024) : '';
 
             if (!$('#limit-dl').is(':focus')) $('#limit-dl').val(dlLimit);
             if (!$('#limit-up').is(':focus')) $('#limit-up').val(upLimit);
@@ -3179,13 +3483,15 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             $('#pref-incomplete-ext').prop('checked', !!prefs.incomplete_files_ext);
             $('#pref-create-subfolder').prop('checked', !!prefs.create_subfolder_enabled);
 
-            // Connection & Ports
-            if (!$('#pref-listen-port').is(':focus')) $('#pref-listen-port').val(prefs.listen_port || '');
+            // Connection & Ports (qBittorrent WebAPI v2 uses max_connec / max_connec_per_torrent)
+            const maxConnec = prefs.max_connec !== undefined ? prefs.max_connec : prefs.max_conns;
+            const maxConnecPerTorrent = prefs.max_connec_per_torrent !== undefined ? prefs.max_connec_per_torrent : prefs.max_conns_per_torrent;
+            if (!$('#pref-listen-port').is(':focus')) $('#pref-listen-port').val(prefs.listen_port !== undefined ? prefs.listen_port : '');
             $('#pref-upnp').prop('checked', !!prefs.upnp);
-            if (!$('#pref-max-conns').is(':focus')) $('#pref-max-conns').val(prefs.max_conns || 500);
-            if (!$('#pref-max-conns-per-torrent').is(':focus')) $('#pref-max-conns-per-torrent').val(prefs.max_conns_per_torrent || 100);
-            if (!$('#pref-max-uploads').is(':focus')) $('#pref-max-uploads').val(prefs.max_uploads || 8);
-            if (!$('#pref-max-uploads-per-torrent').is(':focus')) $('#pref-max-uploads-per-torrent').val(prefs.max_uploads_per_torrent || 4);
+            if (!$('#pref-max-conns').is(':focus')) $('#pref-max-conns').val(maxConnec !== undefined ? maxConnec : 500);
+            if (!$('#pref-max-conns-per-torrent').is(':focus')) $('#pref-max-conns-per-torrent').val(maxConnecPerTorrent !== undefined ? maxConnecPerTorrent : 100);
+            if (!$('#pref-max-uploads').is(':focus')) $('#pref-max-uploads').val(prefs.max_uploads !== undefined ? prefs.max_uploads : 8);
+            if (!$('#pref-max-uploads-per-torrent').is(':focus')) $('#pref-max-uploads-per-torrent').val(prefs.max_uploads_per_torrent !== undefined ? prefs.max_uploads_per_torrent : 4);
 
             // BitTorrent & Queueing
             $('#pref-dht').prop('checked', !!prefs.dht);
@@ -3194,29 +3500,29 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             if (prefs.encryption !== undefined) $('#pref-encryption').val(prefs.encryption);
 
             $('#pref-queueing').prop('checked', !!prefs.queueing_enabled);
-            if (!$('#pref-max-active-dl').is(':focus')) $('#pref-max-active-dl').val(prefs.max_active_downloads || 3);
-            if (!$('#pref-max-active-up').is(':focus')) $('#pref-max-active-up').val(prefs.max_active_uploads || 5);
-            if (!$('#pref-max-active-torrents').is(':focus')) $('#pref-max-active-torrents').val(prefs.max_active_torrents || 8);
+            if (!$('#pref-max-active-dl').is(':focus')) $('#pref-max-active-dl').val(prefs.max_active_downloads !== undefined ? prefs.max_active_downloads : 3);
+            if (!$('#pref-max-active-up').is(':focus')) $('#pref-max-active-up').val(prefs.max_active_uploads !== undefined ? prefs.max_active_uploads : 5);
+            if (!$('#pref-max-active-torrents').is(':focus')) $('#pref-max-active-torrents').val(prefs.max_active_torrents !== undefined ? prefs.max_active_torrents : 8);
 
             $('#pref-max-ratio-enabled').prop('checked', !!prefs.max_ratio_enabled);
-            if (!$('#pref-max-ratio').is(':focus')) $('#pref-max-ratio').val(prefs.max_ratio || 2.0);
+            if (!$('#pref-max-ratio').is(':focus')) $('#pref-max-ratio').val(prefs.max_ratio !== undefined ? prefs.max_ratio : 2.0);
             if (prefs.max_ratio_act !== undefined) $('#pref-max-ratio-act').val(prefs.max_ratio_act);
 
             // WebUI
             if (!$('#pref-webui-username').is(':focus')) $('#pref-webui-username').val(prefs.web_ui_username || '');
-            if (!$('#pref-webui-port').is(':focus')) $('#pref-webui-port').val(prefs.web_ui_port || 8080);
-            if (!$('#pref-session-timeout').is(':focus')) $('#pref-session-timeout').val(prefs.web_ui_session_timeout ? Math.round(prefs.web_ui_session_timeout / 60) : 60);
+            if (!$('#pref-webui-port').is(':focus')) $('#pref-webui-port').val(prefs.web_ui_port !== undefined ? prefs.web_ui_port : 8080);
+            if (!$('#pref-session-timeout').is(':focus')) $('#pref-session-timeout').val(prefs.web_ui_session_timeout !== undefined ? Math.round(prefs.web_ui_session_timeout / 60) : 60);
             $('#pref-bypass-local-auth').prop('checked', !!prefs.bypass_local_auth);
-            if (!$('#pref-ban-count').is(':focus')) $('#pref-ban-count').val(prefs.web_ui_max_auth_fail_count || 5);
-            if (!$('#pref-ban-duration').is(':focus')) $('#pref-ban-duration').val(prefs.web_ui_ban_duration || 3600);
+            if (!$('#pref-ban-count').is(':focus')) $('#pref-ban-count').val(prefs.web_ui_max_auth_fail_count !== undefined ? prefs.web_ui_max_auth_fail_count : 5);
+            if (!$('#pref-ban-duration').is(':focus')) $('#pref-ban-duration').val(prefs.web_ui_ban_duration !== undefined ? prefs.web_ui_ban_duration : 3600);
         });
     }
 
     function saveAllSystemPreferences() {
-        const dl = $('#limit-dl').val() ? parseInt($('#limit-dl').val()) * 1024 : 0;
-        const up = $('#limit-up').val() ? parseInt($('#limit-up').val()) * 1024 : 0;
-        const altDl = $('#limit-alt-dl').val() ? parseInt($('#limit-alt-dl').val()) * 1024 : 0;
-        const altUp = $('#limit-alt-up').val() ? parseInt($('#limit-alt-up').val()) * 1024 : 0;
+        const dl = Math.max(0, parseFiniteInt($('#limit-dl').val(), 0)) * 1024;
+        const up = Math.max(0, parseFiniteInt($('#limit-up').val(), 0)) * 1024;
+        const altDl = Math.max(0, parseFiniteInt($('#limit-alt-dl').val(), 0)) * 1024;
+        const altUp = Math.max(0, parseFiniteInt($('#limit-alt-up').val(), 0)) * 1024;
 
         const fromTime = ($('#pref-schedule-from').val() || '08:00').split(':');
         const toTime = ($('#pref-schedule-to').val() || '20:00').split(':');
@@ -3231,16 +3537,16 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
         const prefs = {
             // Speed & limits
-            dl_limit_global: dl,
-            up_limit_global: up,
+            dl_limit: dl,
+            up_limit: up,
             alt_dl_limit: altDl,
             alt_up_limit: altUp,
             scheduler_enabled: $('#pref-scheduler-enabled').is(':checked'),
-            schedule_from_hour: parseInt(fromTime[0]) || 8,
-            schedule_from_min: parseInt(fromTime[1]) || 0,
-            schedule_to_hour: parseInt(toTime[0]) || 20,
-            schedule_to_min: parseInt(toTime[1]) || 0,
-            scheduler_days: parseInt($('#pref-scheduler-days').val()) || 0,
+            schedule_from_hour: parseFiniteInt(fromTime[0], 8),
+            schedule_from_min: parseFiniteInt(fromTime[1], 0),
+            schedule_to_hour: parseFiniteInt(toTime[0], 20),
+            schedule_to_min: parseFiniteInt(toTime[1], 0),
+            scheduler_days: parseFiniteInt($('#pref-scheduler-days').val(), 0),
             limit_tcp_overhead: $('#pref-limit-overhead').is(':checked'),
             limit_utp_rate: $('#pref-limit-utp').is(':checked'),
 
@@ -3253,44 +3559,42 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             create_subfolder_enabled: $('#pref-create-subfolder').is(':checked'),
 
             // Network & Ports
-            listen_port: parseInt($('#pref-listen-port').val()) || 6881,
+            listen_port: parseFiniteInt($('#pref-listen-port').val(), 6881),
             upnp: $('#pref-upnp').is(':checked'),
-            max_conns: parseInt($('#pref-max-conns').val()) || 500,
-            max_conns_per_torrent: parseInt($('#pref-max-conns-per-torrent').val()) || 100,
-            max_uploads: parseInt($('#pref-max-uploads').val()) || 8,
-            max_uploads_per_torrent: parseInt($('#pref-max-uploads-per-torrent').val()) || 4,
+            max_connec: parseFiniteInt($('#pref-max-conns').val(), 500),
+            max_connec_per_torrent: parseFiniteInt($('#pref-max-conns-per-torrent').val(), 100),
+            max_uploads: parseFiniteInt($('#pref-max-uploads').val(), 8),
+            max_uploads_per_torrent: parseFiniteInt($('#pref-max-uploads-per-torrent').val(), 4),
 
             // BitTorrent & Queueing
             dht: $('#pref-dht').is(':checked'),
             pex: $('#pref-pex').is(':checked'),
             lsd: $('#pref-lsd').is(':checked'),
-            encryption: parseInt($('#pref-encryption').val()) || 0,
+            encryption: parseFiniteInt($('#pref-encryption').val(), 0),
             queueing_enabled: $('#pref-queueing').is(':checked'),
-            max_active_downloads: parseInt($('#pref-max-active-dl').val()) || 3,
-            max_active_uploads: parseInt($('#pref-max-active-up').val()) || 5,
-            max_active_torrents: parseInt($('#pref-max-active-torrents').val()) || 8,
+            max_active_downloads: parseFiniteInt($('#pref-max-active-dl').val(), 3),
+            max_active_uploads: parseFiniteInt($('#pref-max-active-up').val(), 5),
+            max_active_torrents: parseFiniteInt($('#pref-max-active-torrents').val(), 8),
             max_ratio_enabled: $('#pref-max-ratio-enabled').is(':checked'),
-            max_ratio: parseFloat($('#pref-max-ratio').val()) || 2.0,
-            max_ratio_act: parseInt($('#pref-max-ratio-act').val()) || 0,
+            max_ratio: parseFiniteFloat($('#pref-max-ratio').val(), 2.0),
+            max_ratio_act: parseFiniteInt($('#pref-max-ratio-act').val(), 0),
 
             // WebUI
-            web_ui_port: parseInt($('#pref-webui-port').val()) || 8080,
-            web_ui_session_timeout: (parseInt($('#pref-session-timeout').val()) || 60) * 60,
+            web_ui_port: parseFiniteInt($('#pref-webui-port').val(), 8080),
+            web_ui_session_timeout: parseFiniteInt($('#pref-session-timeout').val(), 60) * 60,
             bypass_local_auth: $('#pref-bypass-local-auth').is(':checked'),
-            web_ui_max_auth_fail_count: parseInt($('#pref-ban-count').val()) || 5,
-            web_ui_ban_duration: parseInt($('#pref-ban-duration').val()) || 3600
+            web_ui_max_auth_fail_count: parseFiniteInt($('#pref-ban-count').val(), 5),
+            web_ui_ban_duration: parseFiniteInt($('#pref-ban-duration').val(), 3600)
         };
 
         if (newUsername) prefs.web_ui_username = newUsername;
-        if (newPassword) {
-            prefs.web_ui_password = newPassword;
-            prefs.bypass_auth_subnet_whitelist_enabled = false;
-            prefs.bypass_local_auth = false;
-        }
+        if (newPassword) prefs.web_ui_password = newPassword;
 
-        $.post('/api/v2/transfer/setDownloadLimit', { limit: dl });
-        $.post('/api/v2/transfer/setUploadLimit', { limit: up });
-        $.post('/api/v2/app/setPreferences', { json: JSON.stringify(prefs) }, function() {
+        $.when(
+            $.post('/api/v2/transfer/setDownloadLimit', { limit: dl }),
+            $.post('/api/v2/transfer/setUploadLimit', { limit: up }),
+            $.post('/api/v2/app/setPreferences', { json: JSON.stringify(prefs) })
+        ).done(function() {
             $('#pref-webui-password').val('');
             $('#pref-webui-password-confirm').val('');
             showToast(window.t('✅ 系统配置与安全凭据已全量保存！'));
@@ -3530,6 +3834,8 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         }
     }
 
+    window.purgePwaCachesAndReload = forceClearPwaCache;
+
 // --- [Module: ui.js] ---
 /**
  * @file ui.js
@@ -3676,6 +3982,13 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         } else {
             $('#login-modal').removeClass('forced-login');
         }
+        try {
+            const savedUser = localStorage.getItem('abit_saved_user');
+            if (savedUser && !$('#login-user').val()) {
+                $('#login-user').val(savedUser);
+                $('#login-remember').prop('checked', true);
+            }
+        } catch (e) {}
         openModal('login-modal');
         setTimeout(() => {
             if (!$('#login-user').val()) $('#login-user').focus();
@@ -3686,6 +3999,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     function submitLogin() {
         const username = $('#login-user').val().trim();
         const password = $('#login-pass').val();
+        const rememberUser = $('#login-remember').is(':checked');
 
         if (!username || !password) {
             showToast(window.t('⚠️ 请输入完整的 WebUI 用户名与密码'), false);
@@ -3706,6 +4020,10 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                 loginBtn.prop('disabled', false).text(origText);
                 const respStr = String(res || '').trim();
                 if (respStr === 'Ok.' || respStr === 'Ok') {
+                    try {
+                        if (rememberUser) localStorage.setItem('abit_saved_user', username);
+                        else localStorage.removeItem('abit_saved_user');
+                    } catch (e) {}
                     $('#login-modal').removeClass('forced-login');
                     closeModal('login-modal');
                     $('#login-pass').val('');
@@ -3778,16 +4096,21 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
             $('#drag-overlay').hide();
 
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                const file = e.dataTransfer.files[0];
-                if (file.name.endsWith('.torrent')) {
-                    handleSelectedTorrentFile(file);
+                const torrentFiles = Array.from(e.dataTransfer.files).filter(f => f.name.toLowerCase().endsWith('.torrent'));
+                if (torrentFiles.length > 0) {
+                    handleSelectedTorrentFiles(torrentFiles);
                 }
             }
         });
 
-        // Clipboard listener
+        // Clipboard listener (do not hijack paste inside text inputs/textareas)
         window.addEventListener('paste', function(e) {
-            const pasteData = (e.clipboardData || window.clipboardData).getData('text');
+            const target = e.target;
+            if (target && ($(target).is('input, textarea, select') || target.isContentEditable)) {
+                return;
+            }
+            const clip = e.clipboardData || window.clipboardData;
+            const pasteData = clip ? clip.getData('text') : '';
             if (pasteData && (pasteData.startsWith('magnet:?') || pasteData.startsWith('http://') || pasteData.startsWith('https://'))) {
                 $('#torrent-urls').val(pasteData);
                 openAddModal();
@@ -3796,11 +4119,11 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         });
     }
 
-    function handleSelectedTorrentFile(file) {
-        if (!file) return;
+    function handleSelectedTorrentFiles(files) {
+        if (!files || files.length === 0) return;
         try {
             const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(file);
+            Array.from(files).forEach(f => dataTransfer.items.add(f));
             document.getElementById('torrent-file').files = dataTransfer.files;
             openAddModal();
             hapticFeedback(20);
@@ -3810,6 +4133,10 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         }
     }
 
+    function handleSelectedTorrentFile(file) {
+        if (file) handleSelectedTorrentFiles([file]);
+    }
+
 // --- [Module: app.js] ---
 /**
  * @file app.js
@@ -3817,91 +4144,169 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
  */
 
 // --- Data Synchronization ---
-    function syncServerState() {
-        $.getJSON(`/api/v2/sync/maindata?rid=${syncMainDataRid}`, function(data) {
-            if (!data) return;
-            if (data.rid !== undefined) syncMainDataRid = data.rid;
-            if (data.server_state) {
-                if (data.server_state.free_space_on_disk !== undefined) {
-                    lastFreeSpaceOnDisk = data.server_state.free_space_on_disk;
-                    if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
-                        $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
-                        if (typeof checkLowDiskSpaceNotification === 'function') {
-                            checkLowDiskSpaceNotification(lastFreeSpaceOnDisk);
-                        }
-                    } else {
-                        $('#v-disk-free').text('--');
-                    }
-                }
-            }
-        }).fail(function() {
-            syncMainDataRid = 0;
-        });
-    }
+    let cachedServerState = {};
+    let authRetryTimer = null;
 
-    function pollFastData() {
-        // 1. Transfer Rates & Status
-        $.getJSON('/api/v2/transfer/info', function(info) {
-            if (!info) return;
-            $('#qbt-dot').removeClass('offline');
-            $('#qbt-status-text').text(window.t('已在线'));
+    function applyServerStateUI(info) {
+        if (!info) return;
+        $('#qbt-dot').removeClass('offline');
+        $('#qbt-status-text').text(window.t('已在线'));
 
-            const dlSpeed = formatBytes(info.dl_info_speed);
-            const upSpeed = formatBytes(info.up_info_speed);
-            $('#v-dl-speed').text(dlSpeed + '/s');
-            $('#v-up-speed').text(upSpeed + '/s');
+        const dlSpeed = formatBytes(info.dl_info_speed);
+        const upSpeed = formatBytes(info.up_info_speed);
+        $('#v-dl-speed').text(dlSpeed + '/s');
+        $('#v-up-speed').text(upSpeed + '/s');
 
-            if (typeof updatePipMonitor === 'function') {
-                updatePipMonitor(dlSpeed + '/s', upSpeed + '/s', allTorrents.length);
-            }
+        if (typeof updatePipMonitor === 'function') {
+            updatePipMonitor(dlSpeed + '/s', upSpeed + '/s', allTorrents.length);
+        }
 
+        if (info.connection_status !== undefined) {
             const statusMap = {
                 "connected": window.t('🟢 连接就绪'),
                 "firewalled": window.t('🟡 处于防火墙后'),
                 "disconnected": window.t('🔴 未连接')
             };
             $('#v-conn-status').text(statusMap[info.connection_status] || info.connection_status);
-            $('#v-dht-nodes').text(`DHT 节点: ${info.dht_nodes}`);
-            
-            if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
-                $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
-            } else if (info.free_space_on_disk !== undefined && info.free_space_on_disk >= 0) {
-                lastFreeSpaceOnDisk = info.free_space_on_disk;
-                $('#v-disk-free').text(formatBytes(info.free_space_on_disk));
-            } else {
-                $('#v-disk-free').text('--');
+        }
+        if (info.dht_nodes !== undefined) {
+            $('#v-dht-nodes').text(`${window.t('DHT 节点: ')}${info.dht_nodes}`);
+        }
+
+        if (info.free_space_on_disk !== undefined && info.free_space_on_disk !== null && info.free_space_on_disk >= 0) {
+            lastFreeSpaceOnDisk = info.free_space_on_disk;
+            $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
+            if (typeof checkLowDiskSpaceNotification === 'function') {
+                checkLowDiskSpaceNotification(lastFreeSpaceOnDisk);
             }
+        } else if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
+            $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
+        } else {
+            $('#v-disk-free').text('--');
+        }
 
-            const totalDL = formatBytes(info.dl_info_data);
-            const totalUP = formatBytes(info.up_info_data);
-            $('#v-total-transferred').text(`累计传输: ↓ ${totalDL} | ↑ ${totalUP}`);
+        const totalDL = formatBytes(info.dl_info_data);
+        const totalUP = formatBytes(info.up_info_data);
+        $('#v-total-transferred').text(`${window.t('累计传输: ↓ ')}${totalDL} | ↑ ${totalUP}`);
 
-            // Chart update
-            const dlKB = (info.dl_info_speed || 0) / 1024;
-            const upKB = (info.up_info_speed || 0) / 1024;
-            netHistory.push({ down: parseFloat(dlKB.toFixed(1)), up: parseFloat(upKB.toFixed(1)) });
-            if (netHistory.length > 20) netHistory.shift();
+        if (info.use_alt_speed_limits !== undefined) {
+            isAltSpeedEnabled = !!info.use_alt_speed_limits;
+            if (typeof updateAltSpeedUI === 'function') updateAltSpeedUI();
+        }
 
-            if (netChart) {
-                netChart.data.datasets[0].data = netHistory.map(i => i.down);
-                netChart.data.datasets[1].data = netHistory.map(i => i.up);
-                netChart.update('none');
-            }
+        // Chart update
+        const dlKB = (info.dl_info_speed || 0) / 1024;
+        const upKB = (info.up_info_speed || 0) / 1024;
+        netHistory.push({ down: parseFloat(dlKB.toFixed(1)), up: parseFloat(upKB.toFixed(1)) });
+        if (netHistory.length > 20) netHistory.shift();
+
+        if (netChart) {
+            netChart.data.datasets[0].data = netHistory.map(i => i.down);
+            netChart.data.datasets[1].data = netHistory.map(i => i.up);
+            netChart.update('none');
+        }
+    }
+
+    function pollLegacyFastData() {
+        $.getJSON('/api/v2/transfer/info', function(info) {
+            if (!info) return;
+            Object.assign(cachedServerState, info);
+            applyServerStateUI(cachedServerState);
         }).fail(function() {
             $('#qbt-dot').addClass('offline');
             $('#qbt-status-text').text(window.t('离线/未登入'));
         });
 
-        // 2. Torrents List Sync
         $.getJSON('/api/v2/torrents/info', function(torrents) {
             allTorrents = torrents || [];
+            torrentsMap = Object.create(null);
+            allTorrents.forEach(t => { if (t && t.hash) torrentsMap[t.hash] = t; });
             updateSummaryCounters();
             renderTorrents();
         });
     }
 
+    function pollFastData() {
+        if (isFastPolling) return;
+        isFastPolling = true;
+        const reqRid = syncMainDataRid;
+
+        $.getJSON(`/api/v2/sync/maindata?rid=${reqRid}`, function(data) {
+            if (!data || (reqRid === 0 && data.server_state === undefined && data.torrents === undefined)) {
+                pollLegacyFastData();
+                return;
+            }
+
+            if (data.rid !== undefined) syncMainDataRid = data.rid;
+
+            if (data.server_state) {
+                Object.assign(cachedServerState, data.server_state);
+            }
+            applyServerStateUI(cachedServerState);
+
+            let torrentsChanged = false;
+            if (data.full_update) {
+                torrentsMap = Object.create(null);
+                if (data.torrents) {
+                    Object.keys(data.torrents).forEach(h => {
+                        const t = Object.assign({ hash: h }, data.torrents[h]);
+                        torrentsMap[h] = t;
+                    });
+                }
+                torrentsChanged = true;
+            } else {
+                if (data.torrents) {
+                    Object.keys(data.torrents).forEach(h => {
+                        if (torrentsMap[h]) {
+                            Object.assign(torrentsMap[h], data.torrents[h]);
+                        } else {
+                            torrentsMap[h] = Object.assign({ hash: h }, data.torrents[h]);
+                        }
+                    });
+                    torrentsChanged = true;
+                }
+                if (Array.isArray(data.torrents_removed) && data.torrents_removed.length > 0) {
+                    data.torrents_removed.forEach(h => { delete torrentsMap[h]; });
+                    torrentsChanged = true;
+                }
+            }
+
+            if (torrentsChanged) {
+                allTorrents = Object.keys(torrentsMap).map(h => torrentsMap[h]);
+                updateSummaryCounters();
+                renderTorrents();
+            }
+
+            let catsChanged = false;
+            if (data.full_update && data.categories) {
+                allCategories = data.categories;
+                catsChanged = true;
+            } else {
+                if (data.categories) {
+                    Object.assign(allCategories, data.categories);
+                    catsChanged = true;
+                }
+                if (Array.isArray(data.categories_removed) && data.categories_removed.length > 0) {
+                    data.categories_removed.forEach(c => { delete allCategories[c]; });
+                    catsChanged = true;
+                }
+            }
+            if (catsChanged) {
+                updateCategoryDropdowns();
+                renderCategories();
+            }
+        }).fail(function(xhr) {
+            syncMainDataRid = 0;
+            if (xhr && (xhr.status === 401 || xhr.status === 403)) return;
+            $('#qbt-dot').addClass('offline');
+            $('#qbt-status-text').text(window.t('离线/未登入'));
+        }).always(function() {
+            isFastPolling = false;
+        });
+    }
+
     function pollSlowData() {
-        // Categories
+        // Categories (fallback sync) & Alt Speed Mode
         $.getJSON('/api/v2/torrents/categories', function(cats) {
             allCategories = cats || {};
             updateCategoryDropdowns();
@@ -3909,7 +4314,6 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         });
 
         checkAltSpeedMode();
-        syncServerState();
     }
 
 // --- App Init ---
@@ -3976,13 +4380,30 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
         checkAuthStatus();
     });
 
-    function checkAuthStatus() {
-        // 1. Parallel instantaneous data polling (Eliminates serialized latency)
-        pollFastData();
-        pollSlowData();
+    function startPollingTimers() {
+        if (fastPollTimer) clearInterval(fastPollTimer);
+        if (slowPollTimer) clearInterval(slowPollTimer);
+        fastPollTimer = setInterval(function() {
+            if (document.visibilityState !== 'hidden') {
+                pollFastData();
+            }
+        }, 1800);
+        slowPollTimer = setInterval(function() {
+            if (document.visibilityState !== 'hidden') {
+                pollSlowData();
+            }
+        }, 15000);
+    }
 
-        // 2. Query kernel versions concurrently
-        $.get('/api/v2/app/version', function(ver) {
+    function checkAuthStatus() {
+        if (authRetryTimer) {
+            clearTimeout(authRetryTimer);
+            authRetryTimer = null;
+        }
+        syncMainDataRid = 0;
+
+        $.get('/api/v2/app/version', function(ver, _textStatus, xhr) {
+            hasDevResolver = !!(xhr && xhr.getResponseHeader && xhr.getResponseHeader('X-Abit-Resolver') === '1');
             qbtVersion = ver;
             $('#sys-qbt-version-text').text(`qBittorrent ${ver}`);
             $('#login-modal').removeClass('forced-login');
@@ -3990,21 +4411,25 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
 
             $.get('/api/v2/app/webapiVersion', function(wver) {
                 webapiVersion = wver;
+                qbtUseV5Actions = compareSemver(wver, '2.11.0') >= 0;
                 $('#sys-webapi-version-text').text(`v${wver}`);
             });
 
-            // Setup recurring timers
-            if (fastPollTimer) clearInterval(fastPollTimer);
-            if (slowPollTimer) clearInterval(slowPollTimer);
-            fastPollTimer = setInterval(pollFastData, 1800);
-            slowPollTimer = setInterval(pollSlowData, 15000);
+            pollFastData();
+            pollSlowData();
+            startPollingTimers();
         }).fail(function(err) {
-            if (err && err.status === 403) {
-                if (fastPollTimer) clearInterval(fastPollTimer);
-                if (slowPollTimer) clearInterval(slowPollTimer);
+            if (err && (err.status === 403 || err.status === 401)) {
+                if (fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
+                if (slowPollTimer) { clearInterval(slowPollTimer); slowPollTimer = null; }
                 $('#qbt-dot').addClass('offline');
                 $('#qbt-status-text').text(window.t('未登录 / 需鉴权'));
                 openLoginModal(true);
+            } else {
+                // Transient startup/network error: keep retrying every 5s until backend recovers
+                $('#qbt-dot').addClass('offline');
+                $('#qbt-status-text').text(window.t('离线/未登入'));
+                authRetryTimer = setTimeout(checkAuthStatus, 5000);
             }
         });
     }
@@ -4117,14 +4542,14 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
                 }, 300);
             } else if (actionParam === 'pause_all') {
                 setTimeout(function() {
-                    $.post('/api/v2/torrents/pause', { hashes: 'all' }, function() {
+                    apiTorrentAction('pause', 'all').done(function() {
                         if (typeof showToast === 'function') showToast(window.t('已暂停全部活动任务'));
                         if (typeof pollFastData === 'function') pollFastData();
                     });
                 }, 300);
             } else if (actionParam === 'resume_all') {
                 setTimeout(function() {
-                    $.post('/api/v2/torrents/resume', { hashes: 'all' }, function() {
+                    apiTorrentAction('resume', 'all').done(function() {
                         if (typeof showToast === 'function') showToast(window.t('已恢复全部任务'));
                         if (typeof pollFastData === 'function') pollFastData();
                     });
@@ -4227,6 +4652,7 @@ const APP_REPO_URL = 'https://github.com/Level6me/Abit';
     document.addEventListener('visibilitychange', function() {
         if (document.visibilityState === 'visible') {
             setTimeout(checkClipboardForMagnet, 300);
+            if (fastPollTimer) pollFastData();
         }
     });
 

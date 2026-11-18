@@ -4,15 +4,29 @@
  */
 
 // --- Comprehensive System Preferences Loading & Saving ---
+    function parseFiniteInt(val, fallback) {
+        if (val === '' || val === null || val === undefined) return fallback;
+        const n = parseInt(val, 10);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
+    function parseFiniteFloat(val, fallback) {
+        if (val === '' || val === null || val === undefined) return fallback;
+        const n = parseFloat(val);
+        return Number.isFinite(n) ? n : fallback;
+    }
+
     function loadAllSystemPreferences() {
         $.getJSON('/api/v2/app/preferences', function(prefs) {
             if (!prefs) return;
 
-            // Speed
-            const dlLimit = prefs.dl_limit_global ? Math.round(prefs.dl_limit_global / 1024) : (prefs.global_dl_limit ? Math.round(prefs.global_dl_limit / 1024) : '');
-            const upLimit = prefs.up_limit_global ? Math.round(prefs.up_limit_global / 1024) : (prefs.global_up_limit ? Math.round(prefs.global_up_limit / 1024) : '');
-            const altDl = prefs.alt_dl_limit ? Math.round(prefs.alt_dl_limit / 1024) : '';
-            const altUp = prefs.alt_up_limit ? Math.round(prefs.alt_up_limit / 1024) : '';
+            // Speed (qBittorrent WebAPI v2 uses dl_limit / up_limit)
+            const rawDl = prefs.dl_limit !== undefined ? prefs.dl_limit : (prefs.dl_limit_global !== undefined ? prefs.dl_limit_global : prefs.global_dl_limit);
+            const rawUp = prefs.up_limit !== undefined ? prefs.up_limit : (prefs.up_limit_global !== undefined ? prefs.up_limit_global : prefs.global_up_limit);
+            const dlLimit = (rawDl !== undefined && rawDl !== null && rawDl >= 0) ? Math.round(rawDl / 1024) : '';
+            const upLimit = (rawUp !== undefined && rawUp !== null && rawUp >= 0) ? Math.round(rawUp / 1024) : '';
+            const altDl = (prefs.alt_dl_limit !== undefined && prefs.alt_dl_limit !== null && prefs.alt_dl_limit >= 0) ? Math.round(prefs.alt_dl_limit / 1024) : '';
+            const altUp = (prefs.alt_up_limit !== undefined && prefs.alt_up_limit !== null && prefs.alt_up_limit >= 0) ? Math.round(prefs.alt_up_limit / 1024) : '';
 
             if (!$('#limit-dl').is(':focus')) $('#limit-dl').val(dlLimit);
             if (!$('#limit-up').is(':focus')) $('#limit-up').val(upLimit);
@@ -43,13 +57,15 @@
             $('#pref-incomplete-ext').prop('checked', !!prefs.incomplete_files_ext);
             $('#pref-create-subfolder').prop('checked', !!prefs.create_subfolder_enabled);
 
-            // Connection & Ports
-            if (!$('#pref-listen-port').is(':focus')) $('#pref-listen-port').val(prefs.listen_port || '');
+            // Connection & Ports (qBittorrent WebAPI v2 uses max_connec / max_connec_per_torrent)
+            const maxConnec = prefs.max_connec !== undefined ? prefs.max_connec : prefs.max_conns;
+            const maxConnecPerTorrent = prefs.max_connec_per_torrent !== undefined ? prefs.max_connec_per_torrent : prefs.max_conns_per_torrent;
+            if (!$('#pref-listen-port').is(':focus')) $('#pref-listen-port').val(prefs.listen_port !== undefined ? prefs.listen_port : '');
             $('#pref-upnp').prop('checked', !!prefs.upnp);
-            if (!$('#pref-max-conns').is(':focus')) $('#pref-max-conns').val(prefs.max_conns || 500);
-            if (!$('#pref-max-conns-per-torrent').is(':focus')) $('#pref-max-conns-per-torrent').val(prefs.max_conns_per_torrent || 100);
-            if (!$('#pref-max-uploads').is(':focus')) $('#pref-max-uploads').val(prefs.max_uploads || 8);
-            if (!$('#pref-max-uploads-per-torrent').is(':focus')) $('#pref-max-uploads-per-torrent').val(prefs.max_uploads_per_torrent || 4);
+            if (!$('#pref-max-conns').is(':focus')) $('#pref-max-conns').val(maxConnec !== undefined ? maxConnec : 500);
+            if (!$('#pref-max-conns-per-torrent').is(':focus')) $('#pref-max-conns-per-torrent').val(maxConnecPerTorrent !== undefined ? maxConnecPerTorrent : 100);
+            if (!$('#pref-max-uploads').is(':focus')) $('#pref-max-uploads').val(prefs.max_uploads !== undefined ? prefs.max_uploads : 8);
+            if (!$('#pref-max-uploads-per-torrent').is(':focus')) $('#pref-max-uploads-per-torrent').val(prefs.max_uploads_per_torrent !== undefined ? prefs.max_uploads_per_torrent : 4);
 
             // BitTorrent & Queueing
             $('#pref-dht').prop('checked', !!prefs.dht);
@@ -58,29 +74,29 @@
             if (prefs.encryption !== undefined) $('#pref-encryption').val(prefs.encryption);
 
             $('#pref-queueing').prop('checked', !!prefs.queueing_enabled);
-            if (!$('#pref-max-active-dl').is(':focus')) $('#pref-max-active-dl').val(prefs.max_active_downloads || 3);
-            if (!$('#pref-max-active-up').is(':focus')) $('#pref-max-active-up').val(prefs.max_active_uploads || 5);
-            if (!$('#pref-max-active-torrents').is(':focus')) $('#pref-max-active-torrents').val(prefs.max_active_torrents || 8);
+            if (!$('#pref-max-active-dl').is(':focus')) $('#pref-max-active-dl').val(prefs.max_active_downloads !== undefined ? prefs.max_active_downloads : 3);
+            if (!$('#pref-max-active-up').is(':focus')) $('#pref-max-active-up').val(prefs.max_active_uploads !== undefined ? prefs.max_active_uploads : 5);
+            if (!$('#pref-max-active-torrents').is(':focus')) $('#pref-max-active-torrents').val(prefs.max_active_torrents !== undefined ? prefs.max_active_torrents : 8);
 
             $('#pref-max-ratio-enabled').prop('checked', !!prefs.max_ratio_enabled);
-            if (!$('#pref-max-ratio').is(':focus')) $('#pref-max-ratio').val(prefs.max_ratio || 2.0);
+            if (!$('#pref-max-ratio').is(':focus')) $('#pref-max-ratio').val(prefs.max_ratio !== undefined ? prefs.max_ratio : 2.0);
             if (prefs.max_ratio_act !== undefined) $('#pref-max-ratio-act').val(prefs.max_ratio_act);
 
             // WebUI
             if (!$('#pref-webui-username').is(':focus')) $('#pref-webui-username').val(prefs.web_ui_username || '');
-            if (!$('#pref-webui-port').is(':focus')) $('#pref-webui-port').val(prefs.web_ui_port || 8080);
-            if (!$('#pref-session-timeout').is(':focus')) $('#pref-session-timeout').val(prefs.web_ui_session_timeout ? Math.round(prefs.web_ui_session_timeout / 60) : 60);
+            if (!$('#pref-webui-port').is(':focus')) $('#pref-webui-port').val(prefs.web_ui_port !== undefined ? prefs.web_ui_port : 8080);
+            if (!$('#pref-session-timeout').is(':focus')) $('#pref-session-timeout').val(prefs.web_ui_session_timeout !== undefined ? Math.round(prefs.web_ui_session_timeout / 60) : 60);
             $('#pref-bypass-local-auth').prop('checked', !!prefs.bypass_local_auth);
-            if (!$('#pref-ban-count').is(':focus')) $('#pref-ban-count').val(prefs.web_ui_max_auth_fail_count || 5);
-            if (!$('#pref-ban-duration').is(':focus')) $('#pref-ban-duration').val(prefs.web_ui_ban_duration || 3600);
+            if (!$('#pref-ban-count').is(':focus')) $('#pref-ban-count').val(prefs.web_ui_max_auth_fail_count !== undefined ? prefs.web_ui_max_auth_fail_count : 5);
+            if (!$('#pref-ban-duration').is(':focus')) $('#pref-ban-duration').val(prefs.web_ui_ban_duration !== undefined ? prefs.web_ui_ban_duration : 3600);
         });
     }
 
     function saveAllSystemPreferences() {
-        const dl = $('#limit-dl').val() ? parseInt($('#limit-dl').val()) * 1024 : 0;
-        const up = $('#limit-up').val() ? parseInt($('#limit-up').val()) * 1024 : 0;
-        const altDl = $('#limit-alt-dl').val() ? parseInt($('#limit-alt-dl').val()) * 1024 : 0;
-        const altUp = $('#limit-alt-up').val() ? parseInt($('#limit-alt-up').val()) * 1024 : 0;
+        const dl = Math.max(0, parseFiniteInt($('#limit-dl').val(), 0)) * 1024;
+        const up = Math.max(0, parseFiniteInt($('#limit-up').val(), 0)) * 1024;
+        const altDl = Math.max(0, parseFiniteInt($('#limit-alt-dl').val(), 0)) * 1024;
+        const altUp = Math.max(0, parseFiniteInt($('#limit-alt-up').val(), 0)) * 1024;
 
         const fromTime = ($('#pref-schedule-from').val() || '08:00').split(':');
         const toTime = ($('#pref-schedule-to').val() || '20:00').split(':');
@@ -95,16 +111,16 @@
 
         const prefs = {
             // Speed & limits
-            dl_limit_global: dl,
-            up_limit_global: up,
+            dl_limit: dl,
+            up_limit: up,
             alt_dl_limit: altDl,
             alt_up_limit: altUp,
             scheduler_enabled: $('#pref-scheduler-enabled').is(':checked'),
-            schedule_from_hour: parseInt(fromTime[0]) || 8,
-            schedule_from_min: parseInt(fromTime[1]) || 0,
-            schedule_to_hour: parseInt(toTime[0]) || 20,
-            schedule_to_min: parseInt(toTime[1]) || 0,
-            scheduler_days: parseInt($('#pref-scheduler-days').val()) || 0,
+            schedule_from_hour: parseFiniteInt(fromTime[0], 8),
+            schedule_from_min: parseFiniteInt(fromTime[1], 0),
+            schedule_to_hour: parseFiniteInt(toTime[0], 20),
+            schedule_to_min: parseFiniteInt(toTime[1], 0),
+            scheduler_days: parseFiniteInt($('#pref-scheduler-days').val(), 0),
             limit_tcp_overhead: $('#pref-limit-overhead').is(':checked'),
             limit_utp_rate: $('#pref-limit-utp').is(':checked'),
 
@@ -117,44 +133,42 @@
             create_subfolder_enabled: $('#pref-create-subfolder').is(':checked'),
 
             // Network & Ports
-            listen_port: parseInt($('#pref-listen-port').val()) || 6881,
+            listen_port: parseFiniteInt($('#pref-listen-port').val(), 6881),
             upnp: $('#pref-upnp').is(':checked'),
-            max_conns: parseInt($('#pref-max-conns').val()) || 500,
-            max_conns_per_torrent: parseInt($('#pref-max-conns-per-torrent').val()) || 100,
-            max_uploads: parseInt($('#pref-max-uploads').val()) || 8,
-            max_uploads_per_torrent: parseInt($('#pref-max-uploads-per-torrent').val()) || 4,
+            max_connec: parseFiniteInt($('#pref-max-conns').val(), 500),
+            max_connec_per_torrent: parseFiniteInt($('#pref-max-conns-per-torrent').val(), 100),
+            max_uploads: parseFiniteInt($('#pref-max-uploads').val(), 8),
+            max_uploads_per_torrent: parseFiniteInt($('#pref-max-uploads-per-torrent').val(), 4),
 
             // BitTorrent & Queueing
             dht: $('#pref-dht').is(':checked'),
             pex: $('#pref-pex').is(':checked'),
             lsd: $('#pref-lsd').is(':checked'),
-            encryption: parseInt($('#pref-encryption').val()) || 0,
+            encryption: parseFiniteInt($('#pref-encryption').val(), 0),
             queueing_enabled: $('#pref-queueing').is(':checked'),
-            max_active_downloads: parseInt($('#pref-max-active-dl').val()) || 3,
-            max_active_uploads: parseInt($('#pref-max-active-up').val()) || 5,
-            max_active_torrents: parseInt($('#pref-max-active-torrents').val()) || 8,
+            max_active_downloads: parseFiniteInt($('#pref-max-active-dl').val(), 3),
+            max_active_uploads: parseFiniteInt($('#pref-max-active-up').val(), 5),
+            max_active_torrents: parseFiniteInt($('#pref-max-active-torrents').val(), 8),
             max_ratio_enabled: $('#pref-max-ratio-enabled').is(':checked'),
-            max_ratio: parseFloat($('#pref-max-ratio').val()) || 2.0,
-            max_ratio_act: parseInt($('#pref-max-ratio-act').val()) || 0,
+            max_ratio: parseFiniteFloat($('#pref-max-ratio').val(), 2.0),
+            max_ratio_act: parseFiniteInt($('#pref-max-ratio-act').val(), 0),
 
             // WebUI
-            web_ui_port: parseInt($('#pref-webui-port').val()) || 8080,
-            web_ui_session_timeout: (parseInt($('#pref-session-timeout').val()) || 60) * 60,
+            web_ui_port: parseFiniteInt($('#pref-webui-port').val(), 8080),
+            web_ui_session_timeout: parseFiniteInt($('#pref-session-timeout').val(), 60) * 60,
             bypass_local_auth: $('#pref-bypass-local-auth').is(':checked'),
-            web_ui_max_auth_fail_count: parseInt($('#pref-ban-count').val()) || 5,
-            web_ui_ban_duration: parseInt($('#pref-ban-duration').val()) || 3600
+            web_ui_max_auth_fail_count: parseFiniteInt($('#pref-ban-count').val(), 5),
+            web_ui_ban_duration: parseFiniteInt($('#pref-ban-duration').val(), 3600)
         };
 
         if (newUsername) prefs.web_ui_username = newUsername;
-        if (newPassword) {
-            prefs.web_ui_password = newPassword;
-            prefs.bypass_auth_subnet_whitelist_enabled = false;
-            prefs.bypass_local_auth = false;
-        }
+        if (newPassword) prefs.web_ui_password = newPassword;
 
-        $.post('/api/v2/transfer/setDownloadLimit', { limit: dl });
-        $.post('/api/v2/transfer/setUploadLimit', { limit: up });
-        $.post('/api/v2/app/setPreferences', { json: JSON.stringify(prefs) }, function() {
+        $.when(
+            $.post('/api/v2/transfer/setDownloadLimit', { limit: dl }),
+            $.post('/api/v2/transfer/setUploadLimit', { limit: up }),
+            $.post('/api/v2/app/setPreferences', { json: JSON.stringify(prefs) })
+        ).done(function() {
             $('#pref-webui-password').val('');
             $('#pref-webui-password-confirm').val('');
             showToast(window.t('✅ 系统配置与安全凭据已全量保存！'));
@@ -393,3 +407,5 @@
             window.location.reload(true);
         }
     }
+
+    window.purgePwaCachesAndReload = forceClearPwaCache;

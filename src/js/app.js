@@ -4,91 +4,169 @@
  */
 
 // --- Data Synchronization ---
-    function syncServerState() {
-        $.getJSON(`/api/v2/sync/maindata?rid=${syncMainDataRid}`, function(data) {
-            if (!data) return;
-            if (data.rid !== undefined) syncMainDataRid = data.rid;
-            if (data.server_state) {
-                if (data.server_state.free_space_on_disk !== undefined) {
-                    lastFreeSpaceOnDisk = data.server_state.free_space_on_disk;
-                    if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
-                        $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
-                        if (typeof checkLowDiskSpaceNotification === 'function') {
-                            checkLowDiskSpaceNotification(lastFreeSpaceOnDisk);
-                        }
-                    } else {
-                        $('#v-disk-free').text('--');
-                    }
-                }
-            }
-        }).fail(function() {
-            syncMainDataRid = 0;
-        });
-    }
+    let cachedServerState = {};
+    let authRetryTimer = null;
 
-    function pollFastData() {
-        // 1. Transfer Rates & Status
-        $.getJSON('/api/v2/transfer/info', function(info) {
-            if (!info) return;
-            $('#qbt-dot').removeClass('offline');
-            $('#qbt-status-text').text(window.t('已在线'));
+    function applyServerStateUI(info) {
+        if (!info) return;
+        $('#qbt-dot').removeClass('offline');
+        $('#qbt-status-text').text(window.t('已在线'));
 
-            const dlSpeed = formatBytes(info.dl_info_speed);
-            const upSpeed = formatBytes(info.up_info_speed);
-            $('#v-dl-speed').text(dlSpeed + '/s');
-            $('#v-up-speed').text(upSpeed + '/s');
+        const dlSpeed = formatBytes(info.dl_info_speed);
+        const upSpeed = formatBytes(info.up_info_speed);
+        $('#v-dl-speed').text(dlSpeed + '/s');
+        $('#v-up-speed').text(upSpeed + '/s');
 
-            if (typeof updatePipMonitor === 'function') {
-                updatePipMonitor(dlSpeed + '/s', upSpeed + '/s', allTorrents.length);
-            }
+        if (typeof updatePipMonitor === 'function') {
+            updatePipMonitor(dlSpeed + '/s', upSpeed + '/s', allTorrents.length);
+        }
 
+        if (info.connection_status !== undefined) {
             const statusMap = {
                 "connected": window.t('🟢 连接就绪'),
                 "firewalled": window.t('🟡 处于防火墙后'),
                 "disconnected": window.t('🔴 未连接')
             };
             $('#v-conn-status').text(statusMap[info.connection_status] || info.connection_status);
-            $('#v-dht-nodes').text(`DHT 节点: ${info.dht_nodes}`);
-            
-            if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
-                $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
-            } else if (info.free_space_on_disk !== undefined && info.free_space_on_disk >= 0) {
-                lastFreeSpaceOnDisk = info.free_space_on_disk;
-                $('#v-disk-free').text(formatBytes(info.free_space_on_disk));
-            } else {
-                $('#v-disk-free').text('--');
+        }
+        if (info.dht_nodes !== undefined) {
+            $('#v-dht-nodes').text(`${window.t('DHT 节点: ')}${info.dht_nodes}`);
+        }
+
+        if (info.free_space_on_disk !== undefined && info.free_space_on_disk !== null && info.free_space_on_disk >= 0) {
+            lastFreeSpaceOnDisk = info.free_space_on_disk;
+            $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
+            if (typeof checkLowDiskSpaceNotification === 'function') {
+                checkLowDiskSpaceNotification(lastFreeSpaceOnDisk);
             }
+        } else if (lastFreeSpaceOnDisk !== null && lastFreeSpaceOnDisk >= 0) {
+            $('#v-disk-free').text(formatBytes(lastFreeSpaceOnDisk));
+        } else {
+            $('#v-disk-free').text('--');
+        }
 
-            const totalDL = formatBytes(info.dl_info_data);
-            const totalUP = formatBytes(info.up_info_data);
-            $('#v-total-transferred').text(`累计传输: ↓ ${totalDL} | ↑ ${totalUP}`);
+        const totalDL = formatBytes(info.dl_info_data);
+        const totalUP = formatBytes(info.up_info_data);
+        $('#v-total-transferred').text(`${window.t('累计传输: ↓ ')}${totalDL} | ↑ ${totalUP}`);
 
-            // Chart update
-            const dlKB = (info.dl_info_speed || 0) / 1024;
-            const upKB = (info.up_info_speed || 0) / 1024;
-            netHistory.push({ down: parseFloat(dlKB.toFixed(1)), up: parseFloat(upKB.toFixed(1)) });
-            if (netHistory.length > 20) netHistory.shift();
+        if (info.use_alt_speed_limits !== undefined) {
+            isAltSpeedEnabled = !!info.use_alt_speed_limits;
+            if (typeof updateAltSpeedUI === 'function') updateAltSpeedUI();
+        }
 
-            if (netChart) {
-                netChart.data.datasets[0].data = netHistory.map(i => i.down);
-                netChart.data.datasets[1].data = netHistory.map(i => i.up);
-                netChart.update('none');
-            }
+        // Chart update
+        const dlKB = (info.dl_info_speed || 0) / 1024;
+        const upKB = (info.up_info_speed || 0) / 1024;
+        netHistory.push({ down: parseFloat(dlKB.toFixed(1)), up: parseFloat(upKB.toFixed(1)) });
+        if (netHistory.length > 20) netHistory.shift();
+
+        if (netChart) {
+            netChart.data.datasets[0].data = netHistory.map(i => i.down);
+            netChart.data.datasets[1].data = netHistory.map(i => i.up);
+            netChart.update('none');
+        }
+    }
+
+    function pollLegacyFastData() {
+        $.getJSON('/api/v2/transfer/info', function(info) {
+            if (!info) return;
+            Object.assign(cachedServerState, info);
+            applyServerStateUI(cachedServerState);
         }).fail(function() {
             $('#qbt-dot').addClass('offline');
             $('#qbt-status-text').text(window.t('离线/未登入'));
         });
 
-        // 2. Torrents List Sync
         $.getJSON('/api/v2/torrents/info', function(torrents) {
             allTorrents = torrents || [];
+            torrentsMap = Object.create(null);
+            allTorrents.forEach(t => { if (t && t.hash) torrentsMap[t.hash] = t; });
             updateSummaryCounters();
             renderTorrents();
         });
     }
 
+    function pollFastData() {
+        if (isFastPolling) return;
+        isFastPolling = true;
+        const reqRid = syncMainDataRid;
+
+        $.getJSON(`/api/v2/sync/maindata?rid=${reqRid}`, function(data) {
+            if (!data || (reqRid === 0 && data.server_state === undefined && data.torrents === undefined)) {
+                pollLegacyFastData();
+                return;
+            }
+
+            if (data.rid !== undefined) syncMainDataRid = data.rid;
+
+            if (data.server_state) {
+                Object.assign(cachedServerState, data.server_state);
+            }
+            applyServerStateUI(cachedServerState);
+
+            let torrentsChanged = false;
+            if (data.full_update) {
+                torrentsMap = Object.create(null);
+                if (data.torrents) {
+                    Object.keys(data.torrents).forEach(h => {
+                        const t = Object.assign({ hash: h }, data.torrents[h]);
+                        torrentsMap[h] = t;
+                    });
+                }
+                torrentsChanged = true;
+            } else {
+                if (data.torrents) {
+                    Object.keys(data.torrents).forEach(h => {
+                        if (torrentsMap[h]) {
+                            Object.assign(torrentsMap[h], data.torrents[h]);
+                        } else {
+                            torrentsMap[h] = Object.assign({ hash: h }, data.torrents[h]);
+                        }
+                    });
+                    torrentsChanged = true;
+                }
+                if (Array.isArray(data.torrents_removed) && data.torrents_removed.length > 0) {
+                    data.torrents_removed.forEach(h => { delete torrentsMap[h]; });
+                    torrentsChanged = true;
+                }
+            }
+
+            if (torrentsChanged) {
+                allTorrents = Object.keys(torrentsMap).map(h => torrentsMap[h]);
+                updateSummaryCounters();
+                renderTorrents();
+            }
+
+            let catsChanged = false;
+            if (data.full_update && data.categories) {
+                allCategories = data.categories;
+                catsChanged = true;
+            } else {
+                if (data.categories) {
+                    Object.assign(allCategories, data.categories);
+                    catsChanged = true;
+                }
+                if (Array.isArray(data.categories_removed) && data.categories_removed.length > 0) {
+                    data.categories_removed.forEach(c => { delete allCategories[c]; });
+                    catsChanged = true;
+                }
+            }
+            if (catsChanged) {
+                updateCategoryDropdowns();
+                renderCategories();
+            }
+        }).fail(function(xhr) {
+            syncMainDataRid = 0;
+            if (xhr && (xhr.status === 401 || xhr.status === 403)) return;
+            $('#qbt-dot').addClass('offline');
+            $('#qbt-status-text').text(window.t('离线/未登入'));
+        }).always(function() {
+            isFastPolling = false;
+        });
+    }
+
     function pollSlowData() {
-        // Categories
+        // Categories (fallback sync) & Alt Speed Mode
         $.getJSON('/api/v2/torrents/categories', function(cats) {
             allCategories = cats || {};
             updateCategoryDropdowns();
@@ -96,7 +174,6 @@
         });
 
         checkAltSpeedMode();
-        syncServerState();
     }
 
 // --- App Init ---
@@ -163,13 +240,30 @@
         checkAuthStatus();
     });
 
-    function checkAuthStatus() {
-        // 1. Parallel instantaneous data polling (Eliminates serialized latency)
-        pollFastData();
-        pollSlowData();
+    function startPollingTimers() {
+        if (fastPollTimer) clearInterval(fastPollTimer);
+        if (slowPollTimer) clearInterval(slowPollTimer);
+        fastPollTimer = setInterval(function() {
+            if (document.visibilityState !== 'hidden') {
+                pollFastData();
+            }
+        }, 1800);
+        slowPollTimer = setInterval(function() {
+            if (document.visibilityState !== 'hidden') {
+                pollSlowData();
+            }
+        }, 15000);
+    }
 
-        // 2. Query kernel versions concurrently
-        $.get('/api/v2/app/version', function(ver) {
+    function checkAuthStatus() {
+        if (authRetryTimer) {
+            clearTimeout(authRetryTimer);
+            authRetryTimer = null;
+        }
+        syncMainDataRid = 0;
+
+        $.get('/api/v2/app/version', function(ver, _textStatus, xhr) {
+            hasDevResolver = !!(xhr && xhr.getResponseHeader && xhr.getResponseHeader('X-Abit-Resolver') === '1');
             qbtVersion = ver;
             $('#sys-qbt-version-text').text(`qBittorrent ${ver}`);
             $('#login-modal').removeClass('forced-login');
@@ -177,21 +271,25 @@
 
             $.get('/api/v2/app/webapiVersion', function(wver) {
                 webapiVersion = wver;
+                qbtUseV5Actions = compareSemver(wver, '2.11.0') >= 0;
                 $('#sys-webapi-version-text').text(`v${wver}`);
             });
 
-            // Setup recurring timers
-            if (fastPollTimer) clearInterval(fastPollTimer);
-            if (slowPollTimer) clearInterval(slowPollTimer);
-            fastPollTimer = setInterval(pollFastData, 1800);
-            slowPollTimer = setInterval(pollSlowData, 15000);
+            pollFastData();
+            pollSlowData();
+            startPollingTimers();
         }).fail(function(err) {
-            if (err && err.status === 403) {
-                if (fastPollTimer) clearInterval(fastPollTimer);
-                if (slowPollTimer) clearInterval(slowPollTimer);
+            if (err && (err.status === 403 || err.status === 401)) {
+                if (fastPollTimer) { clearInterval(fastPollTimer); fastPollTimer = null; }
+                if (slowPollTimer) { clearInterval(slowPollTimer); slowPollTimer = null; }
                 $('#qbt-dot').addClass('offline');
                 $('#qbt-status-text').text(window.t('未登录 / 需鉴权'));
                 openLoginModal(true);
+            } else {
+                // Transient startup/network error: keep retrying every 5s until backend recovers
+                $('#qbt-dot').addClass('offline');
+                $('#qbt-status-text').text(window.t('离线/未登入'));
+                authRetryTimer = setTimeout(checkAuthStatus, 5000);
             }
         });
     }
@@ -304,14 +402,14 @@
                 }, 300);
             } else if (actionParam === 'pause_all') {
                 setTimeout(function() {
-                    $.post('/api/v2/torrents/pause', { hashes: 'all' }, function() {
+                    apiTorrentAction('pause', 'all').done(function() {
                         if (typeof showToast === 'function') showToast(window.t('已暂停全部活动任务'));
                         if (typeof pollFastData === 'function') pollFastData();
                     });
                 }, 300);
             } else if (actionParam === 'resume_all') {
                 setTimeout(function() {
-                    $.post('/api/v2/torrents/resume', { hashes: 'all' }, function() {
+                    apiTorrentAction('resume', 'all').done(function() {
                         if (typeof showToast === 'function') showToast(window.t('已恢复全部任务'));
                         if (typeof pollFastData === 'function') pollFastData();
                     });
@@ -414,6 +512,7 @@
     document.addEventListener('visibilitychange', function() {
         if (document.visibilityState === 'visible') {
             setTimeout(checkClipboardForMagnet, 300);
+            if (fastPollTimer) pollFastData();
         }
     });
 

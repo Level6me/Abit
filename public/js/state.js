@@ -35,10 +35,15 @@
 
     // Polling System
     let netHistory = Array(20).fill(null).map(() => ({ down: 0, up: 0 }));
+    let torrentsMap = Object.create(null);
     let qbtVersion = '--';
     let webapiVersion = '--';
+    let qbtUseV5Actions = false;
+    let hasDevResolver = false;
     let fastPollTimer = null;
     let slowPollTimer = null;
+    let isFastPolling = false;
+    let lastTorrentsRenderSig = '';
     let rawLogs = [];
     let syncMainDataRid = 0;
     let lastFreeSpaceOnDisk = null;

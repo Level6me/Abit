@@ -9,8 +9,26 @@
         if (bytes === 0) return '0 B';
         const k = 1024;
         const sizes = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
-        const i = Math.floor(Math.log(bytes) / Math.log(k));
+        const i = Math.max(0, Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k))));
         return parseFloat((bytes / Math.pow(k, i)).toFixed(2)) + ' ' + sizes[i];
+    }
+
+    function compareSemver(a, b) {
+        const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+        const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+        const len = Math.max(pa.length, pb.length);
+        for (let i = 0; i < len; i++) {
+            const va = pa[i] || 0;
+            const vb = pb[i] || 0;
+            if (va > vb) return 1;
+            if (va < vb) return -1;
+        }
+        return 0;
+    }
+
+    function safeHttpUrl(url) {
+        const str = String(url || '').trim();
+        return /^https?:\/\//i.test(str) ? str : '#';
     }
 
     function formatEta(seconds) {
@@ -37,8 +55,9 @@
         });
     }
 
+    let toastSeq = 0;
     function showToast(message, isSuccess = true) {
-        const id = 'toast_' + Date.now();
+        const id = 'toast_' + Date.now() + '_' + (++toastSeq);
         const icon = isSuccess ? '✅' : '⚠️';
         const html = `
             <div class="toast-pill" id="${id}">
@@ -56,13 +75,14 @@
     function getTorrentStatus(t) {
         const state = (t.state || '').toLowerCase();
         const progress = t.progress || 0;
-        const isCompleted = (progress >= 0.999999 || t.amount_left === 0 || state.includes('up') || state.includes('completed'));
+        const size = t.size || 0;
+        const isPaused = state.includes('paused') || state.includes('stopped');
+        const isQueued = state.includes('queued');
+        const isChecking = state.includes('checking');
+        const isError = state.includes('error') || state.includes('missing');
+        const isCompleted = (progress >= 0.999999 || (size > 0 && t.amount_left === 0) || state.includes('up') || state.includes('completed'));
         const isSeeding = ['uploading', 'stalledup', 'forcedup', 'checkingup'].includes(state);
-        const isDownloading = ['downloading', 'stalleddl', 'forceddl', 'metadl', 'allocating'].includes(state) || (!isCompleted && !state.includes('paused') && !state.includes('queued') && !state.includes('error'));
-        const isPaused = state.includes('paused') || state === 'pauseddl' || state === 'pausedup';
-        const isQueued = state.includes('queued') || state === 'queueddl' || state === 'queuedup';
-        const isChecking = state.includes('checking') || state === 'checkingdl' || state === 'checkingup' || state === 'checkingresumedata';
-        const isError = state.includes('error') || state.includes('missing') || state === 'missingfiles';
+        const isDownloading = ['downloading', 'stalleddl', 'forceddl', 'metadl', 'allocating'].includes(state) || (!isCompleted && !isPaused && !isQueued && !isChecking && !isError);
         const isActive = (t.dlspeed > 0 || t.upspeed > 0);
 
         let stateClass = 'paused';
@@ -89,7 +109,7 @@
         } else if (state === 'queueddl') {
             stateClass = 'queued';
             stateName = window.t('排队下载');
-        } else if (state === 'pauseddl') {
+        } else if (state === 'pauseddl' || state === 'stoppeddl') {
             stateClass = 'paused';
             stateName = window.t('下载暂停');
         } else if (state === 'uploading' || state === 'forcedup') {
@@ -101,7 +121,7 @@
         } else if (state === 'queuedup') {
             stateClass = 'queued';
             stateName = window.t('排队做种');
-        } else if (state === 'pausedup') {
+        } else if (state === 'pausedup' || state === 'stoppedup') {
             stateClass = 'paused';
             stateName = window.t('做种暂停 (已完成)');
         } else if (isCompleted) {
@@ -378,62 +398,9 @@
         }
     }
 
-    // 7. Picture-in-Picture (PiP) Floating Speed Monitor with Document PiP & Canvas Video PiP
+    // 7. Picture-in-Picture (PiP) Floating Speed Monitor (Document PiP / Standalone Mini Window / In-Page HUD)
     let pipWindowInstance = null;
-    let pipVideoElement = null;
-    let pipCanvasElement = null;
-    let pipCanvasCtx = null;
     let inPageFloatingHudActive = false;
-
-    function drawPipCanvas(dlStr, upStr, activeCnt) {
-        if (!pipCanvasCtx || !pipCanvasElement) return;
-        const ctx = pipCanvasCtx;
-        const w = pipCanvasElement.width;
-        const h = pipCanvasElement.height;
-
-        // Background
-        ctx.fillStyle = '#1c1c1e';
-        ctx.fillRect(0, 0, w, h);
-
-        // Header
-        ctx.fillStyle = '#8e8e93';
-        ctx.font = 'bold 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
-        ctx.fillText('🍏 ABIT SPEED', 16, 26);
-
-        const countText = `${activeCnt !== undefined ? activeCnt : 0} 任务`;
-        const countWidth = ctx.measureText(countText).width;
-        ctx.fillText(countText, w - 16 - countWidth, 26);
-
-        // Separator line
-        ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(16, 36);
-        ctx.lineTo(w - 16, 36);
-        ctx.stroke();
-
-        // Download Row
-        ctx.fillStyle = '#a1a1a6';
-        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('↓ 下载速率', 16, 75);
-
-        ctx.fillStyle = '#30d158';
-        ctx.font = 'bold 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const dlText = dlStr || '0 B/s';
-        const dlWidth = ctx.measureText(dlText).width;
-        ctx.fillText(dlText, w - 16 - dlWidth, 75);
-
-        // Upload Row
-        ctx.fillStyle = '#a1a1a6';
-        ctx.font = '600 13px -apple-system, BlinkMacSystemFont, sans-serif';
-        ctx.fillText('↑ 上传速率', 16, 125);
-
-        ctx.fillStyle = '#0a84ff';
-        ctx.font = 'bold 22px ui-monospace, SFMono-Regular, Menlo, monospace';
-        const upText = upStr || '0 B/s';
-        const upWidth = ctx.measureText(upText).width;
-        ctx.fillText(upText, w - 16 - upWidth, 125);
-    }
 
     async function togglePictureInPictureMonitor() {
         // 1. 首选：Chromium 专有 Document Picture-in-Picture (DOM 全局悬浮置顶)
@@ -577,12 +544,7 @@
             } catch(e) {}
         }
 
-        // 2. 更新 Video PiP 画布 (Safari/Firefox)
-        if (document.pictureInPictureElement) {
-            drawPipCanvas(dlStr, upStr, activeCnt);
-        }
-
-        // 3. 更新页内悬浮 HUD
+        // 2. 更新页内悬浮 HUD
         const hud = $('#mini-pip-floating-hud');
         if (hud.length > 0 && hud.is(':visible')) {
             if (dlStr) $('#mini-hud-dl').text(dlStr);

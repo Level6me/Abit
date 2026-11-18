@@ -27,13 +27,13 @@
     <!-- Third-party libraries are bundled locally (no CDN dependency) -->
     <!-- Modular Stylesheet -->
     <!-- Modular Granular Stylesheets -->
-    <link rel="stylesheet" href="css/variables.css?v=1788688622604">
-    <link rel="stylesheet" href="css/base.css?v=1788688622604">
-    <link rel="stylesheet" href="css/layout.css?v=1788688622604">
-    <link rel="stylesheet" href="css/components.css?v=1788688622604">
-    <link rel="stylesheet" href="css/torrents.css?v=1788688622604">
-    <link rel="stylesheet" href="css/dock.css?v=1788688622604">
-    <link rel="stylesheet" href="css/modal.css?v=1788688622604">
+    <link rel="stylesheet" href="css/variables.css?v=1794960015993">
+    <link rel="stylesheet" href="css/base.css?v=1794960015993">
+    <link rel="stylesheet" href="css/layout.css?v=1794960015993">
+    <link rel="stylesheet" href="css/components.css?v=1794960015993">
+    <link rel="stylesheet" href="css/torrents.css?v=1794960015993">
+    <link rel="stylesheet" href="css/dock.css?v=1794960015993">
+    <link rel="stylesheet" href="css/modal.css?v=1794960015993">
 </head>
 <body>
 <!-- Global Toast Container -->
@@ -410,6 +410,7 @@
             <div class="tab-bar">
                 <div class="tab-item active" onclick="switchRssSubTab('rss-sub-feeds', this)" data-i18n="📡 RSS 订阅源 (Feeds)">📡 RSS 订阅源 (Feeds)</div>
                 <div class="tab-item" onclick="switchRssSubTab('rss-sub-rules', this)" data-i18n="⚡ 自动下载规则 (Rules)">⚡ 自动下载规则 (Rules)</div>
+                <div class="tab-item" onclick="switchRssSubTab('rss-sub-cats', this)" data-i18n="🏷️ 分类管理 (Categories)">🏷️ 分类管理 (Categories)</div>
             </div>
         </div>
 
@@ -871,7 +872,7 @@
             <div class="card" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
                 <div style="display:flex; align-items:center; gap:14px;">
                     <div style="display:inline-flex; align-items:center; justify-content:center; width:48px; height:48px; border-radius:14px; background:linear-gradient(135deg, rgba(0,122,255,0.15), rgba(88,86,214,0.15)); border:1px solid var(--border);">
-                        <img src="icon.svg" style="width:34px; height:34px; border-radius:8px;" alt="Abit Logo" onerror="this.src='apple-touch-icon.png'">
+                        <img src="assets/icon.svg" style="width:34px; height:34px; border-radius:8px;" alt="Abit Logo" onerror="this.src='assets/apple-touch-icon.png'">
                     </div>
                     <div>
                         <div style="font-weight:800; font-size:16px; margin-bottom:2px;" data-i18n="Abit 渐进式 Web 原生应用">Abit 渐进式 Web 原生应用</div>
@@ -1020,7 +1021,7 @@
             <!-- Brand Info Card -->
             <div class="card" style="text-align:center; padding:28px 20px 22px 20px;">
                 <div style="display:inline-flex; align-items:center; justify-content:center; width:64px; height:64px; border-radius:18px; margin-bottom:12px; background:linear-gradient(135deg, rgba(0,122,255,0.12), rgba(88,86,214,0.12)); border:1px solid var(--border);">
-                    <img src="icon.svg" style="width:44px; height:44px; border-radius:10px;" alt="Abit Logo" onerror="this.src='apple-touch-icon.png'">
+                    <img src="assets/icon.svg" style="width:44px; height:44px; border-radius:10px;" alt="Abit Logo" onerror="this.src='assets/apple-touch-icon.png'">
                 </div>
                 <div style="font-size:22px; font-weight:800; letter-spacing:-0.5px; margin-bottom:4px;">Abit</div>
                 <div style="font-size:13px; color:var(--text-sec); max-width:480px; margin:0 auto 16px auto;" data-i18n="精致、极速、零依赖的 Apple 风格 qBittorrent WebUI 替代界面">
@@ -1042,7 +1043,7 @@
                 <div style="font-weight:700; font-size:15px; margin-bottom:12px;" data-i18n="ℹ️ 版本与运行环境">ℹ️ 版本与运行环境</div>
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
                     <span class="val-sub" data-i18n="项目版本">项目版本</span>
-                    <span style="font-weight:600; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--accent);" id="sys-abit-version-text">v2026.09.06-1757</span>
+                    <span style="font-weight:600; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; color:var(--accent);" id="sys-abit-version-text">v2026.11.18-0800</span>
                 </div>
                 <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-bottom:1px solid var(--border-subtle);">
                     <span class="val-sub" data-i18n="项目地址">项目地址</span>
@@ -1071,7 +1072,7 @@
                 <div style="font-weight:700; font-size:15px; margin-bottom:8px;" data-i18n="🛠️ 维护与故障排查">🛠️ 维护与故障排查</div>
                 <div class="val-sub" style="margin-bottom:12px;" data-i18n="若界面出现显示异常、缓存冲突或资源加载迟滞，可执行一键重置与强制刷新：">若界面出现显示异常、缓存冲突或资源加载迟滞，可执行一键重置与强制刷新：</div>
                 <div style="display:flex; gap:10px; flex-wrap:wrap;">
-                    <button class="btn secondary" onclick="if(typeof purgePwaCachesAndReload==='function') purgePwaCachesAndReload(); else location.reload(true);" style="flex:1; min-width:180px; padding:10px 14px;" data-i18n="🧹 清除缓存并重载">🧹 清除缓存并重载</button>
+                    <button class="btn secondary" onclick="forceClearPwaCache()" style="flex:1; min-width:180px; padding:10px 14px;" data-i18n="🧹 清除缓存并重载">🧹 清除缓存并重载</button>
                     <button class="btn" onclick="checkAuthStatus(); showToast(window.t('已刷新状态并重新连接'));" style="flex:1; min-width:180px; padding:10px 14px;" data-i18n="🔄 重新检测连接">🔄 重新检测连接</button>
                 </div>
             </div>
@@ -1205,7 +1206,7 @@
         <div style="font-size:20px; font-weight:800; margin-bottom:14px;" data-i18n="添加 Torrent 种子 / Magnet">添加 Torrent 种子 / Magnet</div>
         
         <div style="font-size:12px; color:var(--text-sec); margin-bottom:6px; font-weight:700;" data-i18n="选择本地 .torrent 种子文件：">选择本地 .torrent 种子文件：</div>
-        <input type="file" id="torrent-file" accept=".torrent" class="input-box" style="margin-bottom:14px;">
+        <input type="file" id="torrent-file" accept=".torrent" multiple class="input-box" style="margin-bottom:14px;">
         
         <div style="font-size:12px; color:var(--text-sec); margin-bottom:6px; font-weight:700;" data-i18n="或输入 Magnet 磁力链接 / HTTP 种子 URL (支持换行多个)：">或输入 Magnet 磁力链接 / HTTP 种子 URL (支持换行多个)：</div>
         <textarea class="input-box" id="torrent-urls" rows="3" placeholder="magnet:?xt=urn:btih:..." style="margin-bottom:14px;"></textarea>
@@ -1364,19 +1365,19 @@
 </div>
 
     <!-- Modular Application Scripts -->
-    <script src="js/vendor_jquery.min.js?v=1788688622604"></script>
-    <script src="js/vendor_chart.umd.min.js?v=1788688622604"></script>
-    <script src="js/i18n.js?v=1788688622604"></script>
-    <script src="js/constants.js?v=1788688622604"></script>
-    <script src="js/state.js?v=1788688622604"></script>
-    <script src="js/utils.js?v=1788688622604"></script>
-    <script src="js/api.js?v=1788688622604"></script>
-    <script src="js/chart.js?v=1788688622604"></script>
-    <script src="js/torrents.js?v=1788688622604"></script>
-    <script src="js/search.js?v=1788688622604"></script>
-    <script src="js/rss.js?v=1788688622604"></script>
-    <script src="js/system.js?v=1788688622604"></script>
-    <script src="js/ui.js?v=1788688622604"></script>
-    <script src="js/app.js?v=1788688622604"></script>
+    <script src="js/vendor_jquery.min.js?v=1794960015993"></script>
+    <script src="js/vendor_chart.umd.min.js?v=1794960015993"></script>
+    <script src="js/i18n.js?v=1794960015993"></script>
+    <script src="js/constants.js?v=1794960015993"></script>
+    <script src="js/state.js?v=1794960015993"></script>
+    <script src="js/utils.js?v=1794960015993"></script>
+    <script src="js/api.js?v=1794960015993"></script>
+    <script src="js/chart.js?v=1794960015993"></script>
+    <script src="js/torrents.js?v=1794960015993"></script>
+    <script src="js/search.js?v=1794960015993"></script>
+    <script src="js/rss.js?v=1794960015993"></script>
+    <script src="js/system.js?v=1794960015993"></script>
+    <script src="js/ui.js?v=1794960015993"></script>
+    <script src="js/app.js?v=1794960015993"></script>
 </body>
 </html>

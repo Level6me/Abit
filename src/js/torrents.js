@@ -8,8 +8,11 @@
 
     function updateSummaryCounters() {
         let dl = 0, seed = 0, completed = 0, paused = 0, active = 0, queued = 0, err = 0;
-        
+        const activeHashes = new Set();
+
         allTorrents.forEach(t => {
+            if (!t || !t.hash) return;
+            activeHashes.add(t.hash);
             const s = getTorrentStatus(t);
             if (s.isDownloading) dl++;
             if (s.isSeeding) seed++;
@@ -26,6 +29,24 @@
             }
             previousTorrentStates.set(t.hash, s.isDownloading);
         });
+
+        // Prune hashes of removed torrents to prevent unbounded state growth
+        for (const h of previousTorrentStates.keys()) {
+            if (!activeHashes.has(h)) previousTorrentStates.delete(h);
+        }
+        if (typeof notifiedTorrentsSet !== 'undefined') {
+            for (const h of notifiedTorrentsSet) {
+                if (!activeHashes.has(h)) notifiedTorrentsSet.delete(h);
+            }
+        }
+        let selectionPruned = false;
+        for (const h of selectedTorrents) {
+            if (!activeHashes.has(h)) {
+                selectedTorrents.delete(h);
+                selectionPruned = true;
+            }
+        }
+        if (selectionPruned) updateBatchBar();
 
         $('#sum-all, #cnt-all').text(allTorrents.length);
         $('#sum-dl, #cnt-dl, #v-dl-count-num').text(dl);
@@ -129,7 +150,10 @@
                 case 'progress_desc': return (b.progress || 0) - (a.progress || 0);
                 case 'dlspeed_desc': return (b.dlspeed || 0) - (a.dlspeed || 0);
                 case 'upspeed_desc': return (b.upspeed || 0) - (a.upspeed || 0);
-                case 'eta_asc': return (a.eta || 0) - (b.eta || 0);
+                case 'eta_asc': {
+                    const normEta = v => (v && v > 0 && v < 8640000) ? v : Infinity;
+                    return normEta(a.eta) - normEta(b.eta);
+                }
                 case 'ratio_desc': return (b.ratio || 0) - (a.ratio || 0);
                 default: return 0;
             }
@@ -138,16 +162,36 @@
         return list;
     }
 
-    // --- Render Torrents ---
+    // --- Render Torrents (Diff-aware In-Place Patching + Delegated Events) ---
+    function getTorrentEtaText(t, status) {
+        if (status.isError) return '--';
+        if (status.isChecking) return window.t('校验中');
+        if (status.isCompleted || status.isSeeding) {
+            if (status.isPaused) return window.t('已暂停');
+            return status.isSeeding ? window.t('做种中') : window.t('已完成');
+        }
+        if (status.isPaused) return window.t('已暂停');
+        return formatEta(t.eta);
+    }
+
     function renderTorrents() {
         const container = $('#torrent-list-container');
         const list = getFilteredAndSortedTorrents();
 
         if (list.length === 0) {
+            lastTorrentsRenderSig = '';
             container.html(`<div style="text-align:center; padding:60px 20px; color:var(--text-sec); font-size:14px;">${window.t('当前筛选条件下无任务记录')}</div>`);
+            updateBatchBar();
             return;
         }
 
+        const sig = viewMode + '|' + list.map(t => t.hash).join(',');
+        if (sig === lastTorrentsRenderSig && patchTorrentsInPlace(list, container)) {
+            updateBatchBar();
+            return;
+        }
+
+        lastTorrentsRenderSig = sig;
         if (viewMode === 'cards') {
             renderCardsView(list, container);
         } else {
@@ -155,6 +199,80 @@
         }
 
         updateBatchBar();
+    }
+
+    function patchTorrentsInPlace(list, container) {
+        const root = container[0];
+        if (!root) return false;
+        const nodes = root.querySelectorAll(viewMode === 'cards' ? '.torrent-card[data-hash]' : 'tbody tr[data-hash]');
+        if (nodes.length !== list.length) return false;
+
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            const el = nodes[i];
+            if (!el || el.getAttribute('data-hash') !== t.hash) return false;
+
+            const isSelected = selectedTorrents.has(t.hash);
+            const status = getTorrentStatus(t);
+            const progressVal = (t.progress * 100).toFixed(1);
+            const etaStr = getTorrentEtaText(t, status);
+
+            el.classList.toggle('selected', isSelected);
+            const chk = el.querySelector('.torrent-check');
+            if (chk && chk.checked !== isSelected) chk.checked = isSelected;
+
+            const badge = el.querySelector('.t-badge');
+            if (badge) {
+                badge.className = `badge t-badge ${status.stateClass}`;
+                badge.textContent = status.stateName;
+            }
+
+            const fill = el.querySelector('.t-progress-fill');
+            if (fill) {
+                fill.className = `progress-fill t-progress-fill ${status.stateClass}`;
+                fill.style.width = `${progressVal}%`;
+            }
+
+            const toggleBtn = el.querySelector('[data-action="toggle-pause"]');
+            if (toggleBtn) {
+                toggleBtn.title = status.isPaused ? window.t('恢复') : window.t('暂停');
+                toggleBtn.setAttribute('data-next-action', status.isPaused ? 'resume' : 'pause');
+                const pathEl = toggleBtn.querySelector('path');
+                if (pathEl) pathEl.setAttribute('d', status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z');
+            }
+
+            if (viewMode === 'cards') {
+                const ratioVal = (t.ratio || 0).toFixed(2);
+                const progEl = el.querySelector('.t-prog-meta');
+                if (progEl) progEl.textContent = `${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}`;
+                const catEl = el.querySelector('.t-cat-ratio');
+                if (catEl) {
+                    catEl.innerHTML = `${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}`;
+                }
+                const speedEl = el.querySelector('.t-speed-meta');
+                if (speedEl) speedEl.textContent = `↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s`;
+                const etaEl = el.querySelector('.t-eta-meta');
+                if (etaEl) etaEl.textContent = etaStr;
+                const seedsEl = el.querySelector('.t-seeds-meta');
+                if (seedsEl) {
+                    seedsEl.textContent = `👥 ${window.t('做种: ')}${t.num_seeds || 0} (${t.num_complete || 0}) · ${window.t('节点: ')}${t.num_leechs || 0} (${t.num_incomplete || 0})`;
+                }
+            } else {
+                const progLabel = el.querySelector('.t-prog-label');
+                if (progLabel) progLabel.textContent = `${progressVal}%`;
+                const dlCell = el.querySelector('.t-dl-cell');
+                if (dlCell) dlCell.textContent = `${formatBytes(t.dlspeed)}/s`;
+                const upCell = el.querySelector('.t-up-cell');
+                if (upCell) upCell.textContent = `${formatBytes(t.upspeed)}/s`;
+                const peerCell = el.querySelector('.t-peers-cell');
+                if (peerCell) peerCell.textContent = `${t.num_seeds || 0} / ${t.num_leechs || 0}`;
+                const etaCell = el.querySelector('.t-eta-cell');
+                if (etaCell) etaCell.textContent = etaStr;
+                const ratioCell = el.querySelector('.t-ratio-cell');
+                if (ratioCell) ratioCell.textContent = (t.ratio || 0).toFixed(2);
+            }
+        }
+        return true;
     }
 
     // --- Dashboard Filter Navigation ---
@@ -179,51 +297,52 @@
         let html = '<div class="torrent-grid-container">';
         list.forEach(t => {
             const hash = t.hash;
+            const safeHash = escapeHtml(hash);
             const isSelected = selectedTorrents.has(hash);
             const status = getTorrentStatus(t);
 
             const progressVal = (t.progress * 100).toFixed(1);
             const ratioVal = (t.ratio || 0).toFixed(2);
-            const etaStr = (status.isCompleted || status.isSeeding) ? (status.isSeeding ? window.t('做种中') : window.t('已完成')) : (status.isPaused ? window.t('已暂停') : formatEta(t.eta));
+            const etaStr = getTorrentEtaText(t, status);
             const seedsText = `${window.t('做种: ')}${t.num_seeds || 0} (${t.num_complete || 0}) · ${window.t('节点: ')}${t.num_leechs || 0} (${t.num_incomplete || 0})`;
 
             html += `
-            <div class="torrent-card ${isSelected ? 'selected' : ''}" onclick="onCardClick(event, '${hash}')">
+            <div class="torrent-card ${isSelected ? 'selected' : ''}" data-hash="${safeHash}">
                 <div class="torrent-header">
-                    <input type="checkbox" class="torrent-check" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelectTorrent('${hash}', this.checked)">
+                    <input type="checkbox" class="torrent-check" data-hash="${safeHash}" ${isSelected ? 'checked' : ''}>
                     <div class="torrent-name" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</div>
-                    <span class="badge ${status.stateClass}">${status.stateName}</span>
+                    <span class="badge t-badge ${status.stateClass}">${status.stateName}</span>
                 </div>
                 <div class="progress-track">
-                    <div class="progress-fill ${status.stateClass}" style="width: ${progressVal}%"></div>
+                    <div class="progress-fill t-progress-fill ${status.stateClass}" style="width: ${progressVal}%"></div>
                 </div>
                 <div class="torrent-meta">
-                    <span>${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}</span>
-                    <span>${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}</span>
+                    <span class="t-prog-meta">${progressVal}% · ${formatBytes(t.completed)} / ${formatBytes(t.size)}</span>
+                    <span class="t-cat-ratio">${t.category ? `<span class="badge category">🏷 ${escapeHtml(t.category)}</span> ` : ''}${window.t('比率: ')}${ratioVal}</span>
                 </div>
                 <div class="torrent-meta">
-                    <span>↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s</span>
-                    <span>${etaStr}</span>
+                    <span class="t-speed-meta">↓ ${formatBytes(t.dlspeed)}/s · ↑ ${formatBytes(t.upspeed)}/s</span>
+                    <span class="t-eta-meta">${etaStr}</span>
                 </div>
                 <div class="torrent-meta" style="margin-bottom:10px; font-size:11px;">
-                    <span>👥 ${seedsText}</span>
-                    <span style="font-family:monospace; font-size:10px; color:var(--text-ter);">${hash.substring(0, 8)}...</span>
+                    <span class="t-seeds-meta">👥 ${seedsText}</span>
+                    <span style="font-family:monospace; font-size:10px; color:var(--text-ter);">${safeHash.substring(0, 8)}...</span>
                 </div>
                 <div class="torrent-ctrls">
                     <div class="torrent-save-path" title="${escapeHtml(t.save_path || window.t('默认路径'))}">
                         📁 ${escapeHtml(t.save_path || window.t('默认路径'))}
                     </div>
                     <div class="torrent-btns">
-                        <button class="icon-btn" title="${window.t('详情')}" onclick="event.stopPropagation(); openTorrentDetail('${hash}')">
+                        <button class="icon-btn" data-action="detail" data-hash="${safeHash}" title="${window.t('详情')}">
                             <svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg>
                         </button>
-                        <button class="icon-btn" title="${window.t('重新下载')}" onclick="event.stopPropagation(); redownloadTorrent('${hash}')">
+                        <button class="icon-btn" data-action="redownload" data-hash="${safeHash}" title="${window.t('重新下载')}">
                             <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
                         </button>
-                        <button class="icon-btn" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}" onclick="event.stopPropagation(); torrentAction('${status.isPaused ? 'resume' : 'pause'}', '${hash}')">
+                        <button class="icon-btn" data-action="toggle-pause" data-next-action="${status.isPaused ? 'resume' : 'pause'}" data-hash="${safeHash}" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}">
                             <svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg>
                         </button>
-                        <button class="icon-btn danger" title="${window.t('删除')}" onclick="event.stopPropagation(); confirmSingleDelete('${hash}', '${escapeHtml(t.name)}')">
+                        <button class="icon-btn danger" data-action="delete" data-hash="${safeHash}" data-name="${escapeHtml(t.name)}" title="${window.t('删除')}">
                             <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                         </button>
                     </div>
@@ -235,12 +354,13 @@
     }
 
     function renderTableView(list, container) {
+        const allVisibleSelected = list.length > 0 && list.every(t => selectedTorrents.has(t.hash));
         let html = `
         <div class="torrent-table-wrap">
             <table class="torrent-table">
                 <thead>
                     <tr>
-                        <th style="width:30px;"><input type="checkbox" class="torrent-check" onchange="toggleSelectAllTorrents(this.checked)"></th>
+                        <th style="width:30px;"><input type="checkbox" class="torrent-check t-select-all" ${allVisibleSelected ? 'checked' : ''}></th>
                         <th>${window.t('名称')}</th>
                         <th>${window.t('状态')}</th>
                         <th>${window.t('大小')}</th>
@@ -257,32 +377,33 @@
 
         list.forEach(t => {
             const hash = t.hash;
+            const safeHash = escapeHtml(hash);
             const isSelected = selectedTorrents.has(hash);
             const status = getTorrentStatus(t);
 
             const progressVal = (t.progress * 100).toFixed(1);
-            const etaStr = (status.isCompleted || status.isSeeding) ? (status.isSeeding ? window.t('做种中') : window.t('已完成')) : (status.isPaused ? window.t('已暂停') : formatEta(t.eta));
+            const etaStr = getTorrentEtaText(t, status);
             html += `
-            <tr class="${isSelected ? 'selected' : ''}" onclick="onCardClick(event, '${hash}')">
-                <td><input type="checkbox" class="torrent-check" ${isSelected ? 'checked' : ''} onclick="event.stopPropagation(); toggleSelectTorrent('${hash}', this.checked)"></td>
+            <tr class="${isSelected ? 'selected' : ''}" data-hash="${safeHash}">
+                <td><input type="checkbox" class="torrent-check" data-hash="${safeHash}" ${isSelected ? 'checked' : ''}></td>
                 <td style="max-width:300px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600;" title="${escapeHtml(t.name)}">${escapeHtml(t.name)}</td>
-                <td><span class="badge ${status.stateClass}">${status.stateName}</span></td>
+                <td><span class="badge t-badge ${status.stateClass}">${status.stateName}</span></td>
                 <td>${formatBytes(t.size)}</td>
                 <td style="min-width:100px;">
-                    <div style="font-size:11px; margin-bottom:2px;">${progressVal}%</div>
-                    <div class="progress-track" style="margin:0; height:5px;"><div class="progress-fill ${status.stateClass}" style="width:${progressVal}%"></div></div>
+                    <div class="t-prog-label" style="font-size:11px; margin-bottom:2px;">${progressVal}%</div>
+                    <div class="progress-track" style="margin:0; height:5px;"><div class="progress-fill t-progress-fill ${status.stateClass}" style="width:${progressVal}%"></div></div>
                 </td>
-                <td style="color:var(--success); font-weight:600;">${formatBytes(t.dlspeed)}/s</td>
-                <td style="color:var(--accent); font-weight:600;">${formatBytes(t.upspeed)}/s</td>
-                <td style="font-size:11px; color:var(--text-sec); white-space:nowrap;">${t.num_seeds || 0} / ${t.num_leechs || 0}</td>
-                <td>${etaStr}</td>
-                <td>${(t.ratio||0).toFixed(2)}</td>
+                <td class="t-dl-cell" style="color:var(--success); font-weight:600;">${formatBytes(t.dlspeed)}/s</td>
+                <td class="t-up-cell" style="color:var(--accent); font-weight:600;">${formatBytes(t.upspeed)}/s</td>
+                <td class="t-peers-cell" style="font-size:11px; color:var(--text-sec); white-space:nowrap;">${t.num_seeds || 0} / ${t.num_leechs || 0}</td>
+                <td class="t-eta-cell">${etaStr}</td>
+                <td class="t-ratio-cell">${(t.ratio||0).toFixed(2)}</td>
                 <td style="text-align:right;">
                     <div style="display:inline-flex; gap:4px;">
-                        <button class="icon-btn" title="${window.t('详情')}" onclick="event.stopPropagation(); openTorrentDetail('${hash}')"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></button>
-                        <button class="icon-btn" title="${window.t('重新下载')}" onclick="event.stopPropagation(); redownloadTorrent('${hash}')"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
-                        <button class="icon-btn" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}" onclick="event.stopPropagation(); torrentAction('${status.isPaused ? 'resume' : 'pause'}', '${hash}')"><svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg></button>
-                        <button class="icon-btn danger" title="${window.t('删除')}" onclick="event.stopPropagation(); confirmSingleDelete('${hash}', '${escapeHtml(t.name)}')"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
+                        <button class="icon-btn" data-action="detail" data-hash="${safeHash}" title="${window.t('详情')}"><svg viewBox="0 0 24 24"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></button>
+                        <button class="icon-btn" data-action="redownload" data-hash="${safeHash}" title="${window.t('重新下载')}"><svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg></button>
+                        <button class="icon-btn" data-action="toggle-pause" data-next-action="${status.isPaused ? 'resume' : 'pause'}" data-hash="${safeHash}" title="${status.isPaused ? window.t('恢复') : window.t('暂停')}"><svg viewBox="0 0 24 24"><path d="${status.isPaused ? 'M8 5v14l11-7z' : 'M6 19h4V5H6v14zm8-14v14h4V5h-4z'}"/></svg></button>
+                        <button class="icon-btn danger" data-action="delete" data-hash="${safeHash}" data-name="${escapeHtml(t.name)}" title="${window.t('删除')}"><svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg></button>
                     </div>
                 </td>
             </tr>`;
@@ -291,6 +412,31 @@
         html += '</tbody></table></div>';
         container.html(html);
     }
+
+    // Delegated event listeners for torrent cards & table rows (XSS-safe, quote-safe)
+    $(function() {
+        $('#torrent-list-container')
+            .on('click', '.torrent-check.t-select-all', function(e) {
+                e.stopPropagation();
+                toggleSelectAllTorrents(this.checked);
+            })
+            .on('click', '.torrent-check:not(.t-select-all)', function(e) {
+                e.stopPropagation();
+                toggleSelectTorrent(this.getAttribute('data-hash'), this.checked);
+            })
+            .on('click', '[data-action]', function(e) {
+                e.stopPropagation();
+                const action = this.getAttribute('data-action');
+                const hash = this.getAttribute('data-hash');
+                if (action === 'detail') openTorrentDetail(hash);
+                else if (action === 'redownload') redownloadTorrent(hash);
+                else if (action === 'toggle-pause') torrentAction(this.getAttribute('data-next-action'), hash);
+                else if (action === 'delete') confirmSingleDelete(hash, this.getAttribute('data-name') || hash);
+            })
+            .on('click', '.torrent-card[data-hash], .torrent-table tbody tr[data-hash]', function(e) {
+                onCardClick(e, this.getAttribute('data-hash'));
+            });
+    });
 
     // --- Selection Management ---
     function onCardClick(e, hash) {
@@ -324,6 +470,9 @@
 
     function updateBatchBar() {
         const count = selectedTorrents.size;
+        const list = getFilteredAndSortedTorrents();
+        const allSel = list.length > 0 && list.every(t => selectedTorrents.has(t.hash));
+        $('#select-all-check').prop('checked', allSel);
         if (count > 0) {
             $('#batch-count').text(count);
             $('#batch-bar').css('display', 'flex');
@@ -334,8 +483,10 @@
 
     // --- Single & Batch Actions ---
     function torrentAction(action, hash) {
-        $.post(`/api/v2/torrents/${action}`, { hashes: hash }, function() {
+        apiTorrentAction(action, hash).done(function() {
             pollFastData();
+        }).fail(function(xhr) {
+            showToast(window.t('操作失败，请检查网络连接') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
         });
     }
 
@@ -415,21 +566,27 @@
             const tags = t ? (t.tags || '') : '';
             const magnetUri = t ? (t.magnet_uri || '') : '';
 
-            // 1. 尝试通过 export API 导出 .torrent 二进制文件
+            // 1. 尝试通过 export API 导出 .torrent 二进制文件并校验 bencode 格式
             let torrentBlob = null;
             try {
-                const res = await fetch(`/api/v2/torrents/export?hash=${hash}`);
+                const res = await fetch(`/api/v2/torrents/export?hash=${encodeURIComponent(hash)}`);
                 if (res.ok) {
-                    torrentBlob = await res.blob();
-                    if (torrentBlob && torrentBlob.size === 0) torrentBlob = null;
+                    const candidate = await res.blob();
+                    if (candidate && candidate.size > 0) {
+                        const firstByte = new Uint8Array(await candidate.slice(0, 1).arrayBuffer())[0];
+                        if (firstByte === 0x64) { // 'd' -> valid bencoded torrent dictionary
+                            torrentBlob = candidate;
+                        }
+                    }
                 }
             } catch (e) {
                 console.warn(`[Redownload] Failed to export torrent ${hash}:`, e);
             }
 
-            // 2. 检查是否有种子 Blob 或磁力链接
-            if (!torrentBlob && !magnetUri) {
-                // 导出和磁链皆不可用，降级为强制校验并明确提示
+            // 2. 在删除任何数据前，先校验是否具备可用的种子 Blob 或合法磁力链接
+            const hasValidMagnet = /^magnet:\?/i.test(magnetUri);
+            if (!torrentBlob && !hasValidMagnet) {
+                // 导出和磁链皆不可用，安全降级为强制校验（绝不误删本地文件）
                 try {
                     await $.post('/api/v2/torrents/recheck', { hashes: hash });
                     fallbackCount++;
@@ -443,7 +600,7 @@
             const formData = new FormData();
             if (torrentBlob && torrentBlob.size > 0) {
                 formData.append('torrents', torrentBlob, `${(t && t.name) ? t.name : hash}.torrent`);
-            } else if (magnetUri) {
+            } else {
                 formData.append('urls', magnetUri);
             }
             if (savepath) formData.append('savepath', savepath);
@@ -451,14 +608,20 @@
             if (tags) formData.append('tags', tags);
             formData.append('paused', 'false');
 
-            // 4. 先尝试重新添加（不删除），验证 API 可达性
-            let addSuccess = false;
+            // 4. 删除原有任务与本地文件，轮询确认移除后再重新添加
             try {
-                // 4a. 删除原有任务及已下载本地文件
                 await $.post('/api/v2/torrents/delete', { hashes: hash, deleteFiles: 'true' });
-                // 延时等待 qBittorrent 释放文件占用（动态等待，最长 1.5s）
-                await new Promise(resolve => setTimeout(resolve, 600));
-                // 4b. 重新添加任务从 0% 开始下载
+
+                for (let attempt = 0; attempt < 6; attempt++) {
+                    await new Promise(resolve => setTimeout(resolve, 350));
+                    try {
+                        const existing = await $.getJSON(`/api/v2/torrents/info?hashes=${encodeURIComponent(hash)}`);
+                        if (!Array.isArray(existing) || existing.length === 0) break;
+                    } catch (e) {
+                        break;
+                    }
+                }
+
                 const addRes = await $.ajax({
                     url: '/api/v2/torrents/add',
                     type: 'POST',
@@ -466,9 +629,7 @@
                     processData: false,
                     contentType: false
                 });
-                // qBittorrent 成功返回 "Ok." 字符串
                 if (String(addRes || '').trim().startsWith('Ok')) {
-                    addSuccess = true;
                     successCount++;
                 } else {
                     failCount++;
@@ -500,12 +661,12 @@
     function batchTorrentAction(action) {
         if (selectedTorrents.size === 0) return;
         const hashesStr = Array.from(selectedTorrents).join('|');
-        $.post(`/api/v2/torrents/${action}`, { hashes: hashesStr }, function() {
+        apiTorrentAction(action, hashesStr).done(function() {
             clearTorrentSelection();
             pollFastData();
             showToast(window.t('批量操作已完成'));
         }).fail(function(xhr) {
-            showToast(window.t('批量操作失败，请检查网络连接或重新登录') + (xhr.status ? ` (${xhr.status})` : ''), false);
+            showToast(window.t('批量操作失败，请检查网络连接或重新登录') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
         });
     }
 
@@ -621,7 +782,9 @@
         if (!activeDetailHash || $('#detail-modal').is(':hidden')) return;
 
         if (activeDetailSubTab === 'dt-files') {
-            $.getJSON(`/api/v2/torrents/files?hash=${activeDetailHash}`, function(files) {
+            if ($('#dt-files select:focus').length > 0) return;
+            $.getJSON(`/api/v2/torrents/files?hash=${encodeURIComponent(activeDetailHash)}`, function(files) {
+                if ($('#dt-files select:focus').length > 0) return;
                 if (!files || files.length === 0) {
                     $('#dt-files').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无文件树数据')}</div>`);
                     return;
@@ -638,7 +801,7 @@
                             <div style="font-weight:600; text-overflow:ellipsis; white-space:nowrap; overflow:hidden;" title="${escapeHtml(f.name)}">📄 ${escapeHtml(f.name)}</div>
                             <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">${sizeFormatted} · ${progressPercent}%</div>
                         </div>
-                        <select class="select-custom" style="padding:4px 8px; font-size:12px;" onchange="setFilePriority(${idx}, this.value)">
+                        <select class="select-custom dt-file-prio" data-file-idx="${idx}" style="padding:4px 8px; font-size:12px;">
                             <option value="0" ${prio === 0 ? 'selected' : ''}>${window.t('不下载')}</option>
                             <option value="1" ${prio === 1 ? 'selected' : ''}>${window.t('常规优先级')}</option>
                             <option value="6" ${prio === 6 ? 'selected' : ''}>${window.t('高优先级')}</option>
@@ -649,22 +812,27 @@
                 $('#dt-files').html(html);
             });
         } else if (activeDetailSubTab === 'dt-pieces') {
-            $.getJSON(`/api/v2/torrents/pieceStates?hash=${activeDetailHash}`, function(pieces) {
+            $.getJSON(`/api/v2/torrents/pieceStates?hash=${encodeURIComponent(activeDetailHash)}`, function(pieces) {
                 if (!pieces || pieces.length === 0) return;
                 cachedPieces = pieces;
                 drawPiecesCanvas(pieces);
             });
         } else if (activeDetailSubTab === 'dt-trackers') {
-            $.getJSON(`/api/v2/torrents/trackers?hash=${activeDetailHash}`, function(trackers) {
+            if ($('#dt-trackers-add-bar').length === 0) {
+                $('#dt-trackers').html(
+                    `<div id="dt-trackers-add-bar" style="margin-bottom:12px; display:flex; gap:8px;">` +
+                    `<input class="input-box" id="single-tracker-url" placeholder="${window.t('添加 Tracker URL (udp://...)')}" style="flex:1;">` +
+                    `<button class="btn" onclick="submitAddTrackers(false)" style="padding:6px 12px; font-size:12px;">${window.t('+ 添加')}</button>` +
+                    `</div><div id="dt-trackers-list"></div>`
+                );
+            }
+            $.getJSON(`/api/v2/torrents/trackers?hash=${encodeURIComponent(activeDetailHash)}`, function(trackers) {
+                const listEl = $('#dt-trackers-list');
                 if (!trackers || trackers.length === 0) {
-                    $('#dt-trackers').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无 Trackers')}</div>`);
+                    listEl.html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无 Trackers')}</div>`);
                     return;
                 }
-                let html = '<div style="margin-bottom:12px; display:flex; gap:8px;">';
-                html += `<input class="input-box" id="single-tracker-url" placeholder="${window.t('添加 Tracker URL (udp://...)')}" style="flex:1;">`;
-                html += `<button class="btn" onclick="submitAddTrackers(false)" style="padding:6px 12px; font-size:12px;">${window.t('+ 添加')}</button>`;
-                html += '</div>';
-
+                let html = '';
                 trackers.forEach(t => {
                     if (!t.url) return;
                     // status: 0=禁用, 1=未联系, 2=工作中, 3=更新中, 4=错误
@@ -694,10 +862,10 @@
                         <span class="badge ${trackerBadgeClass}">${trackerBadgeText}</span>
                     </div>`;
                 });
-                $('#dt-trackers').html(html);
+                listEl.html(html);
             });
         } else if (activeDetailSubTab === 'dt-peers') {
-            $.getJSON(`/api/v2/sync/torrentPeers?hash=${activeDetailHash}`, function(res) {
+            $.getJSON(`/api/v2/sync/torrentPeers?hash=${encodeURIComponent(activeDetailHash)}`, function(res) {
                 if (!res || !res.peers) {
                     $('#dt-peers').html(`<div style="color:var(--text-sec); font-size:13px; text-align:center; padding:30px;">${window.t('暂无连接节点')}</div>`);
                     return;
@@ -756,13 +924,24 @@
         });
     }
 
+    // Delegated listener for file priority changes
+    $(function() {
+        $('#dt-files').on('change', '.dt-file-prio', function() {
+            setFilePriority(parseInt(this.getAttribute('data-file-idx'), 10), this.value);
+        });
+    });
+
     // --- Canvas Pieces Rendering ---
     function drawPiecesCanvas(pieces) {
         const canvas = document.getElementById('piecesCanvas');
-        if (!canvas) return;
+        if (!canvas || !pieces || pieces.length === 0) return;
+        const rect = canvas.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) {
+            requestAnimationFrame(() => drawPiecesCanvas(pieces));
+            return;
+        }
         const ctx = canvas.getContext('2d');
         const dpr = window.devicePixelRatio || 1;
-        const rect = canvas.getBoundingClientRect();
         canvas.width = rect.width * dpr;
         canvas.height = rect.height * dpr;
         ctx.scale(dpr, dpr);
@@ -791,7 +970,7 @@
             ctx.fillRect(x, y, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
         });
 
-        // Hover tooltip
+        // Hover tooltip (positioned relative to canvas parent container)
         canvas.onmousemove = function(e) {
             const cx = e.offsetX;
             const cy = e.offsetY;
@@ -802,7 +981,11 @@
                 const statusNames = [window.t('未下载'), window.t('下载中'), window.t('已完成')];
                 const tip = $('#pieces-tooltip');
                 tip.text(`${window.t('区块 #')}${idx}: ${statusNames[pieces[idx]] || '?'}`);
-                tip.css({ left: e.pageX + 10, top: e.pageY + 10 }).show();
+                const tipW = tip.outerWidth() || 110;
+                const tipH = tip.outerHeight() || 24;
+                const left = Math.min(Math.max(4, cx + 12), Math.max(4, rect.width - tipW - 4));
+                const top = Math.min(Math.max(4, cy + 12), Math.max(4, rect.height - tipH - 4));
+                tip.css({ left: left, top: top }).show();
             } else {
                 $('#pieces-tooltip').hide();
             }
@@ -827,14 +1010,16 @@
             $.post('/api/v2/torrents/addTrackers', { hashes: allHashes, urls: urls }, function() {
                 showToast(`${window.t('已成功为全部 ')}${allTorrents.length}${window.t(' 个任务批量追加 Tracker！')}`);
                 $('#global-tracker-urls').val('');
-            }).fail(function() {
-                showToast(window.t('批量 Tracker 请求已发送！'));
+            }).fail(function(xhr) {
+                showToast(window.t('批量追加 Tracker 失败') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
             });
         } else {
             $.post('/api/v2/torrents/addTrackers', { hash: activeDetailHash, urls: urls }, function() {
                 showToast(window.t('Tracker 追加成功！'));
                 $('#single-tracker-url').val('');
                 refreshActiveDetailSubTab();
+            }).fail(function(xhr) {
+                showToast(window.t('Tracker 追加失败') + (xhr && xhr.status ? ` (${xhr.status})` : ''), false);
             });
         }
     }
@@ -859,7 +1044,9 @@
 
         let formData = new FormData();
         if (fileInput.files.length > 0) {
-            formData.append('torrents', fileInput.files[0]);
+            for (let i = 0; i < fileInput.files.length; i++) {
+                formData.append('torrents', fileInput.files[i]);
+            }
         }
         if (urls) {
             formData.append('urls', urls);

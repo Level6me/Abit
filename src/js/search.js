@@ -31,18 +31,20 @@
 
         let html = '';
         installedPlugins.forEach(p => {
+            const safeName = escapeHtml(p.name);
+            const safeUrl = escapeHtml(safeHttpUrl(p.url));
             html += `
             <div class="list-row">
                 <div style="flex:1; overflow:hidden;">
                     <div style="font-weight:700; font-size:14px;">${escapeHtml(p.fullName || p.name)} <span style="font-size:11px; color:var(--text-sec); font-weight:normal;">v${escapeHtml(p.version || '1.0')}</span></div>
-                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">URL: <a href="${escapeHtml(p.url)}" target="_blank" style="color:var(--accent); text-decoration:none;">${escapeHtml(p.url)}</a></div>
+                    <div style="font-size:11px; color:var(--text-sec); margin-top:2px;">URL: <a href="${safeUrl}" target="_blank" rel="noopener noreferrer" style="color:var(--accent); text-decoration:none;">${escapeHtml(p.url)}</a></div>
                 </div>
                 <div style="display:flex; align-items:center; gap:10px;">
                     <label class="switch">
-                        <input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="togglePluginEnabled('${escapeHtml(p.name)}', this.checked)">
+                        <input type="checkbox" class="search-plugin-toggle" data-plugin-name="${safeName}" ${p.enabled ? 'checked' : ''}>
                         <span class="slider"></span>
                     </label>
-                    <button class="icon-btn danger" onclick="uninstallSearchPlugin('${escapeHtml(p.name)}')" title="${window.t('卸载插件')}">
+                    <button class="icon-btn danger search-plugin-uninstall" data-plugin-name="${safeName}" title="${window.t('卸载插件')}">
                         <svg viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
                     </button>
                 </div>
@@ -77,7 +79,7 @@
                     <div style="font-weight:700; font-size:13px; margin-bottom:2px;">${escapeHtml(preset.name)}</div>
                     <div style="font-size:11px; color:var(--text-sec); margin-bottom:10px; line-height:1.4;">${escapeHtml(preset.desc)}</div>
                 </div>
-                <button class="btn ${isInstalled ? 'secondary' : ''}" style="padding:6px 12px; font-size:11px;" onclick="installPresetPlugin('${preset.url}')" ${isInstalled ? 'disabled style="opacity:0.6;"' : ''}>
+                <button class="btn ${isInstalled ? 'secondary' : ''} search-preset-install" data-plugin-url="${escapeHtml(preset.url)}" style="padding:6px 12px; font-size:11px;${isInstalled ? ' opacity:0.6;' : ''}" ${isInstalled ? 'disabled' : ''}>
                     ${isInstalled ? window.t('✓ 已安装') : window.t('+ 一键安装')}
                 </button>
             </div>`;
@@ -107,37 +109,39 @@
         });
 
         if (uninstalled.length === 0) {
-            return showToast('所有推荐插件均已安装完毕！');
+            return showToast(window.t('所有推荐插件均已安装完毕！'));
         }
 
-        showToast(`正在批量安装 ${uninstalled.length} 个优质检索插件...`);
+        showToast(`${window.t('正在批量安装 ')}${uninstalled.length}${window.t(' 个优质检索插件...')}`);
         const sources = uninstalled.map(p => p.url).join('|');
         $.post('/api/v2/search/installPlugin', { sources: sources }, function() {
-            showToast('批量插件安装指令已发出，正在同步...');
+            showToast(window.t('批量插件安装指令已发出，正在同步...'));
             setTimeout(fetchSearchPlugins, 3000);
         }).fail(function() {
-            showToast('批量安装请求失败，请检查网络连接', false);
+            showToast(window.t('批量安装请求失败，请检查网络连接'), false);
         });
     }
 
     function updateSearchPlugins() {
-        showToast('正在检查并更新搜索插件...');
+        showToast(window.t('正在检查并更新搜索插件...'));
         $.post('/api/v2/search/updatePlugins', function() {
-            showToast('插件更新指令已发送，正在拉取最新版本');
+            showToast(window.t('插件更新指令已发送，正在拉取最新版本'));
             setTimeout(fetchSearchPlugins, 2500);
         }).fail(function() {
-            showToast('更新指令发送失败', false);
+            showToast(window.t('更新指令发送失败'), false);
         });
     }
 
     function submitInstallCustomPlugin() {
         const url = $('#custom-plugin-url').val().trim();
-        if (!url) return showToast('请输入有效的插件 URL', false);
+        if (!url) return showToast(window.t('请输入有效的插件 URL'), false);
         $.post('/api/v2/search/installPlugin', { sources: url }, function() {
             closeModal('install-plugin-modal');
             $('#custom-plugin-url').val('');
-            showToast('自定义插件安装指令已发出');
+            showToast(window.t('自定义插件安装指令已发出'));
             setTimeout(fetchSearchPlugins, 2000);
+        }).fail(function() {
+            showToast(window.t('安装失败，请确认服务器已安装 Python3'), false);
         });
     }
 
@@ -153,14 +157,6 @@
         $.post('/api/v2/search/uninstallPlugin', { names: pluginName }, function() {
             showToast(`${window.t('已卸载插件: ')}${pluginName}`);
             fetchSearchPlugins();
-        });
-    }
-
-    function updateSearchPlugins() {
-        showToast('正在检查并更新所有搜索插件...');
-        $.post('/api/v2/search/updatePlugins', function() {
-            showToast('已发起插件在线更新');
-            setTimeout(fetchSearchPlugins, 3000);
         });
     }
 
@@ -216,7 +212,7 @@
                             📦 ${sizeFormatted} · 👤 ${window.t('做种: ')}<span style="color:var(--success); font-weight:700;">${item.nbSeeders}</span> · ${window.t('吸血: ')}${item.nbLeechers} · ${window.t('来源: ')}${escapeHtml(item.siteUrl || '插件')}
                         </div>
                     </div>
-                    <button class="btn" style="padding:8px 16px; font-size:12px; flex-shrink:0;" onclick="addMagnetFromSearch('${escapeHtml(item.fileUrl)}')">${window.t('下载')}</button>
+                    <button class="btn search-result-download" data-file-url="${escapeHtml(item.fileUrl)}" style="padding:8px 16px; font-size:12px; flex-shrink:0;">${window.t('下载')}</button>
                 </div>
             </div>`;
         });
@@ -347,7 +343,12 @@
             method: 'POST',
             data: { urls: url },
             dataType: 'text',
-            success: function () {
+            success: function (res) {
+                const body = String(res || '').trim();
+                if (body === 'Fails.') {
+                    showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。请打开源链接或复制磁力链接手动添加。'), false);
+                    return;
+                }
                 showToast(isMagnet ? window.t('✅ 磁力链接已成功添加，开始下载！') : window.t('✅ 已发送下载指令'));
                 if (typeof pollFastData === 'function') pollFastData();
                 // 稍后主动刷新任务列表，让新任务尽快出现
@@ -373,30 +374,34 @@
             addTorrentUrl(url, isMagnet);
             return;
         }
-        // 下载页链接无法被 qBittorrent 直接解析（实测返回 200 但不创建任务）：
-        // 先通过代理解析页面提取磁力 / .torrent 链接，再尝试添加。
-        showToast(window.t('正在解析下载页，提取磁力链接...'));
-        $.ajax({
-            url: '/api/v2/abit/resolve',
-            method: 'POST',
-            data: { url: url },
-            dataType: 'json',
-            success: function (res) {
-                const candidates = (res && res.magnets && res.magnets.length)
-                    ? res.magnets
-                    : (res && res.torrents && res.torrents.length) ? res.torrents : [];
-                if (candidates.length) {
-                    addTorrentUrl(candidates[0], /^magnet:\?/i.test(candidates[0]));
-                } else {
+        if (typeof hasDevResolver !== 'undefined' && hasDevResolver) {
+            // 本地开发代理模式下尝试解析下载页提取磁力 / .torrent 链接
+            showToast(window.t('正在解析下载页，提取磁力链接...'));
+            $.ajax({
+                url: '/api/v2/abit/resolve',
+                method: 'POST',
+                data: { url: url },
+                dataType: 'json',
+                success: function (res) {
+                    const candidates = (res && res.magnets && res.magnets.length)
+                        ? res.magnets
+                        : (res && res.torrents && res.torrents.length) ? res.torrents : [];
+                    if (candidates.length) {
+                        addTorrentUrl(candidates[0], /^magnet:\?/i.test(candidates[0]));
+                    } else {
+                        showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
+                        addTorrentUrl(url, false);
+                    }
+                },
+                error: function () {
                     showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
                     addTorrentUrl(url, false);
                 }
-            },
-            error: function () {
-                showToast(window.t('⚠️ 该资源为下载页链接，可能无法自动添加。已尝试添加，若任务未出现请用磁力链接手动添加。'), false);
-                addTorrentUrl(url, false);
-            }
-        });
+            });
+        } else {
+            // 原生 qBittorrent 环境无 /api/v2/abit/resolve 接口，直接交由 qBittorrent 尝试拉取或提示
+            addTorrentUrl(url, false);
+        }
     }
 
     // ---- Search results persistence (survives page refresh) ----
@@ -441,9 +446,25 @@
         return true;
     }
 
-    // Restore previous search results once DOM is ready
+    // Restore previous search results & bind delegated events once DOM is ready
     $(function () {
         restoreSearchState();
+
+        $('#installed-plugins-list')
+            .on('change', '.search-plugin-toggle', function () {
+                togglePluginEnabled(this.getAttribute('data-plugin-name'), this.checked);
+            })
+            .on('click', '.search-plugin-uninstall', function () {
+                uninstallSearchPlugin(this.getAttribute('data-plugin-name'));
+            });
+
+        $('#preset-plugins-grid').on('click', '.search-preset-install', function () {
+            installPresetPlugin(this.getAttribute('data-plugin-url'));
+        });
+
+        $('#search-results-container').on('click', '.search-result-download', function () {
+            addMagnetFromSearch(this.getAttribute('data-file-url'));
+        });
     });
 
     // Persist state when the page is about to be refreshed

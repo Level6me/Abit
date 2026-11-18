@@ -143,6 +143,13 @@
         } else {
             $('#login-modal').removeClass('forced-login');
         }
+        try {
+            const savedUser = localStorage.getItem('abit_saved_user');
+            if (savedUser && !$('#login-user').val()) {
+                $('#login-user').val(savedUser);
+                $('#login-remember').prop('checked', true);
+            }
+        } catch (e) {}
         openModal('login-modal');
         setTimeout(() => {
             if (!$('#login-user').val()) $('#login-user').focus();
@@ -153,6 +160,7 @@
     function submitLogin() {
         const username = $('#login-user').val().trim();
         const password = $('#login-pass').val();
+        const rememberUser = $('#login-remember').is(':checked');
 
         if (!username || !password) {
             showToast(window.t('⚠️ 请输入完整的 WebUI 用户名与密码'), false);
@@ -173,6 +181,10 @@
                 loginBtn.prop('disabled', false).text(origText);
                 const respStr = String(res || '').trim();
                 if (respStr === 'Ok.' || respStr === 'Ok') {
+                    try {
+                        if (rememberUser) localStorage.setItem('abit_saved_user', username);
+                        else localStorage.removeItem('abit_saved_user');
+                    } catch (e) {}
                     $('#login-modal').removeClass('forced-login');
                     closeModal('login-modal');
                     $('#login-pass').val('');
@@ -245,16 +257,21 @@
             $('#drag-overlay').hide();
 
             if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-                const file = e.dataTransfer.files[0];
-                if (file.name.endsWith('.torrent')) {
-                    handleSelectedTorrentFile(file);
+                const torrentFiles = Array.from(e.dataTransfer.files).filter(f => f.name.toLowerCase().endsWith('.torrent'));
+                if (torrentFiles.length > 0) {
+                    handleSelectedTorrentFiles(torrentFiles);
                 }
             }
         });
 
-        // Clipboard listener
+        // Clipboard listener (do not hijack paste inside text inputs/textareas)
         window.addEventListener('paste', function(e) {
-            const pasteData = (e.clipboardData || window.clipboardData).getData('text');
+            const target = e.target;
+            if (target && ($(target).is('input, textarea, select') || target.isContentEditable)) {
+                return;
+            }
+            const clip = e.clipboardData || window.clipboardData;
+            const pasteData = clip ? clip.getData('text') : '';
             if (pasteData && (pasteData.startsWith('magnet:?') || pasteData.startsWith('http://') || pasteData.startsWith('https://'))) {
                 $('#torrent-urls').val(pasteData);
                 openAddModal();
@@ -263,11 +280,11 @@
         });
     }
 
-    function handleSelectedTorrentFile(file) {
-        if (!file) return;
+    function handleSelectedTorrentFiles(files) {
+        if (!files || files.length === 0) return;
         try {
             const dataTransfer = new DataTransfer();
-            dataTransfer.items.add(file);
+            Array.from(files).forEach(f => dataTransfer.items.add(f));
             document.getElementById('torrent-file').files = dataTransfer.files;
             openAddModal();
             hapticFeedback(20);
@@ -275,4 +292,8 @@
             console.debug('[Abit] Failed to set files on input:', e);
             openAddModal();
         }
+    }
+
+    function handleSelectedTorrentFile(file) {
+        if (file) handleSelectedTorrentFiles([file]);
     }
