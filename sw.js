@@ -3,7 +3,7 @@
  * Provides instant shell caching, Stale-While-Revalidate loading and enables PWA installation.
  */
 
-const CACHE_NAME = 'abit-pwa-v2026.11.18-0800';
+const CACHE_NAME = 'abit-pwa-v2026.11.18-0919';
 const STATIC_ASSETS = [
     './',
     './index.html',

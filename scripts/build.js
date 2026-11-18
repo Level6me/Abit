@@ -257,14 +257,14 @@ function build() {
     const publicLoginPath = path.join(PUBLIC_DIR, 'login.html');
     fs.writeFileSync(publicIndexPath, publicHtml);
 
-    const publicLoginHtml = publicHtml.replace('id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
+    const publicLoginHtml = publicHtml.replace('class="modal-overlay" id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
     fs.writeFileSync(publicLoginPath, publicLoginHtml);
 
     // Sync Standalone Output to dist/login.html and root login.html (preserve root index.html symlink if present)
     const rootIndexPath = path.join(ROOT_DIR, 'index.html');
     const rootLoginPath = path.join(ROOT_DIR, 'login.html');
     const distLoginPath = path.join(DIST_DIR, 'login.html');
-    const standaloneLoginHtml = standaloneHtml.replace('id="login-modal"', 'id="login-modal" class="modal-overlay active forced-login"');
+    const standaloneLoginHtml = standaloneHtml.replace('class="modal-overlay" id="login-modal"', 'class="modal-overlay active forced-login" id="login-modal"');
     const isRootIndexSymlink = fs.existsSync(rootIndexPath) && fs.lstatSync(rootIndexPath).isSymbolicLink();
     if (!isRootIndexSymlink) {
         fs.writeFileSync(rootIndexPath, standaloneHtml);
